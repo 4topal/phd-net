@@ -176,17 +176,20 @@ class LearnableFreqGate(nn.Module):
         mid_max: int = 8,
         include_dc: bool = False,
         eps: float = 1e-6,
+        freq_drop_prob: float = 0.20,
     ) -> None:
         super().__init__()
         self.in_channels = in_channels
+        self.freq_drop_prob = freq_drop_prob
         self.her_calc = HarmonicEnergyRatio(
             low_max=low_max, mid_max=mid_max, include_dc=include_dc, eps=eps
         )
 
         self.freq_gate_logits = nn.Parameter(torch.zeros(in_channels, 8, 8))
         self.band_scales = nn.Parameter(torch.ones(in_channels, 3))
+        self.dct_norm = nn.InstanceNorm2d(in_channels * 64, affine=False, eps=1e-4)
 
-        raw_freq_dim = in_channels * 64 + in_channels * 4
+        raw_freq_dim = in_channels * 64 + in_channels * 5
 
         self.proj_28 = nn.Sequential(
             nn.Conv2d(raw_freq_dim, out_channels_28, kernel_size=1, bias=False),
@@ -255,7 +258,7 @@ class LearnableFreqGate(nn.Module):
         high_m = self.her_calc.high_mask.to(dct_blocks.dtype)
         dc_m = (1.0 - (low_m + mid_m + high_m)).clamp(min=0.0)
 
-        scales = F.softplus(self.band_scales)
+        scales = F.softplus(self.band_scales).clamp(max=2.0)
         band_weight_map = (
             dc_m.unsqueeze(0)
             + scales[:, 0:1].unsqueeze(-1) * low_m.unsqueeze(0)
@@ -263,18 +266,33 @@ class LearnableFreqGate(nn.Module):
             + scales[:, 2:3].unsqueeze(-1) * high_m.unsqueeze(0)
         )
 
-        total_gate = (freq_gate * band_weight_map).view(1, c, 1, 1, 8, 8)
-        # Logaritma-sonrası kapılama (Kusur 6 düzeltmesi):
-        # log1p(|DCT|) * total_gate sıralaması ile öğrenilebilir kapı BatchNorm2d
-        # tarafından sabit toplamsal kayma (ln g) olarak yutulmaz.
-        gated_log_dct = torch.log1p(dct_blocks.abs()) * total_gate
-        flat_dct = gated_log_dct.permute(0, 1, 4, 5, 2, 3).reshape(b, c * 64, hb, wb)
+        total_gate = (freq_gate * band_weight_map).view(1, c * 64, 1, 1)
+        log_dct = torch.log1p(dct_blocks.abs()).permute(0, 1, 4, 5, 2, 3).reshape(b, c * 64, hb, wb)
+        log_dct = self.dct_norm(log_dct)
+        flat_dct = log_dct * total_gate
+
+        if self.training and self.freq_drop_prob > 0.0:
+            u = torch.arange(8, device=dct_blocks.device).unsqueeze(1)
+            v = torch.arange(8, device=dct_blocks.device).unsqueeze(0)
+            ac_mask = ((u + v) >= 2).to(dtype=flat_dct.dtype)
+            keep_prob = 1.0 - self.freq_drop_prob
+            keep = (
+                torch.rand(b, 1, 8, 8, device=dct_blocks.device, dtype=flat_dct.dtype) < keep_prob
+            ).to(dtype=flat_dct.dtype)
+            drop_map = (1.0 - ac_mask.unsqueeze(0).unsqueeze(0)) + ac_mask.unsqueeze(0).unsqueeze(0) * (
+                keep / keep_prob
+            )
+            flat_dct = flat_dct * drop_map.expand(b, c, 8, 8).reshape(b, c * 64, 1, 1)
 
         her_map = her_stats["her_map"]
+        her_mean = her_map.mean(dim=(-2, -1), keepdim=True)
+        her_std = her_map.std(dim=(-2, -1), keepdim=True, unbiased=False)
+        her_map_norm = (her_map - her_mean) / (her_std + 1e-4)
         high_to_low = her_stats["high_energy"] / (her_stats["low_energy"] + self.her_calc.eps)
         band_stack = torch.cat(
             [
                 her_map,
+                her_map_norm,
                 torch.log1p(her_stats["low_energy"]),
                 torch.log1p(her_stats["mid_energy"]),
                 torch.log1p(her_stats["high_energy"]),

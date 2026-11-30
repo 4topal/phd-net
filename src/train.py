@@ -306,12 +306,13 @@ def create_model_and_loss(
     model_name: str,
     ablation_mode: str = "full",
     lambda_dice: float = 1.0,
-    lambda_ccm: float = 0.5,
+    lambda_ccm: float = 0.15,
     device: torch.device = torch.device("cpu"),
     use_pretrained_backbone: bool = True,
     label_smoothing: float = 0.05,
     drop_path_rate: float = 0.1,
     dropout: float = 0.2,
+    ccm_real_margin: float = 0.65,
 ) -> Tuple[nn.Module, nn.Module]:
     """Model ve kayıp fonksiyonunu parametrelere göre örneklendirir."""
     if model_name.lower() == "phdnet":
@@ -325,6 +326,7 @@ def create_model_and_loss(
         criterion = PHDNetMultiTaskLoss(
             lambda_dice=lambda_dice,
             lambda_ccm=actual_ccm,
+            ccm_real_margin=ccm_real_margin,
             label_smoothing=label_smoothing,
         ).to(device)
     elif model_name.lower() == "meso4":
@@ -367,13 +369,15 @@ def train_one_epoch(
         labels = batch["label"].to(device, non_blocking=True)
         mask = batch["mask"].to(device, non_blocking=True)
         has_mask = batch["has_mask"].to(device, non_blocking=True)
+        is_sbi_raw = batch.get("is_sbi")
+        is_sbi = is_sbi_raw.to(device, non_blocking=True) if is_sbi_raw is not None else None
 
         optimizer.zero_grad(set_to_none=True)
 
         with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=use_amp):
             if is_phdnet:
                 outputs = model(rgb, compute_mask=True)
-                loss_dict = criterion(outputs, labels, mask_targets=mask, has_mask=has_mask)
+                loss_dict = criterion(outputs, labels, mask_targets=mask, has_mask=has_mask, is_sbi=is_sbi)
                 loss = loss_dict["total_loss"]
                 bce_val = loss_dict["bce_loss"]
                 ccm_val = loss_dict["ccm_loss"]
@@ -450,6 +454,8 @@ def evaluate_validation(
     all_probs: List[float] = []
     all_labels: List[int] = []
     all_video_ids: List[str] = []
+    all_z_ccm: List[torch.Tensor] = []
+    all_y_ccm: List[torch.Tensor] = []
     running_loss = 0.0
     running_bce = 0.0
     running_ccm = 0.0
@@ -476,6 +482,9 @@ def evaluate_validation(
                 ccm_val = float(loss_dict["ccm_loss"])
                 dice_val = float(loss_dict["dice_loss"] or 0.0)
                 logits = outputs["logits"]
+                if "embedding" in outputs and outputs["embedding"] is not None:
+                    all_z_ccm.append(outputs["embedding"].detach().cpu())
+                    all_y_ccm.append(labels.detach().cpu())
                 mask_logits = outputs.get("mask_logits")
                 if mask_logits is not None:
                     has_mask_bool = has_mask.bool().view(-1)
@@ -517,11 +526,33 @@ def evaluate_validation(
         total_steps += 1
 
     steps = max(1, total_steps)
+    mean_bce = running_bce / steps
+    mean_dice = running_dice / steps
+    val_ccm_val = running_ccm / steps
+    val_loss_val = running_loss / steps
+
+    if is_phdnet and len(all_z_ccm) > 0:
+        z_all = torch.cat(all_z_ccm, dim=0)
+        y_all = torch.cat(all_y_ccm, dim=0).view(-1)
+        real_idx = torch.nonzero(y_all == 0, as_tuple=False).squeeze(-1)
+        fake_idx = torch.nonzero(y_all == 1, as_tuple=False).squeeze(-1)
+        if real_idx.numel() > 0 and fake_idx.numel() > 0:
+            gen = torch.Generator().manual_seed(42)
+            n_real = min(512, int(real_idx.numel()))
+            n_fake = min(512, int(fake_idx.numel()))
+            sel_real = real_idx[torch.randperm(int(real_idx.numel()), generator=gen)[:n_real]]
+            sel_fake = fake_idx[torch.randperm(int(fake_idx.numel()), generator=gen)[:n_fake]]
+            sel_idx = torch.cat([sel_real, sel_fake], dim=0)
+            z_bal = z_all[sel_idx].to(device)
+            y_bal = y_all[sel_idx].to(device)
+            val_ccm_val = float(criterion.ccm(z_bal, y_bal).detach().item())
+            val_loss_val = mean_bce + float(criterion.lambda_ccm) * val_ccm_val + float(criterion.lambda_dice) * mean_dice
+
     val_stats = {
-        "val_loss": round(running_loss / steps, 4),
-        "val_bce": round(running_bce / steps, 4),
-        "val_ccm": round(running_ccm / steps, 4),
-        "val_dice": round(running_dice / steps, 4),
+        "val_loss": round(val_loss_val, 4),
+        "val_bce": round(mean_bce, 4),
+        "val_ccm": round(val_ccm_val, 4),
+        "val_dice": round(mean_dice, 4),
         "val_pixel_dice": round(pixel_dice_sum / pixel_mask_count, 4) if pixel_mask_count > 0 else 0.0,
         "val_pixel_iou": round(pixel_iou_sum / pixel_mask_count, 4) if pixel_mask_count > 0 else 0.0,
     }
@@ -668,6 +699,7 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
         label_smoothing=args.label_smoothing,
         drop_path_rate=args.drop_path_rate,
         dropout=args.dropout,
+        ccm_real_margin=args.ccm_real_margin,
     )
 
     def is_no_decay(param_name: str, param: torch.Tensor) -> bool:
@@ -675,7 +707,10 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
         return (
             param.ndim <= 1
             or param_name.endswith(".bias")
-            or any(tok in lname for tok in ("bn", "norm", "alpha", "freq_gate_logits", "band_scales"))
+            or any(
+                tok in lname
+                for tok in ("bn", "norm", "alpha", "gamma", "qpc_norm", "freq_gate_logits", "band_scales")
+            )
         )
 
     # 6. Optimizer (Diferansiyel Öğrenme Oranı & 4-Grup Weight Decay Ayrımı) ve EMA
@@ -735,11 +770,15 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
         logger.info("ModelEMA devre dışı (--no_ema).")
 
     best_ckpt_path = ckpt_dir / f"best_{args.model}_{args.ablation}.pt"
+    best_cls_ckpt_path = ckpt_dir / f"best_cls_{args.model}_{args.ablation}.pt"
+    best_loc_ckpt_path = ckpt_dir / f"best_loc_{args.model}_{args.ablation}.pt"
     latest_ckpt_path = ckpt_dir / f"latest_{args.model}_{args.ablation}.pt"
     history_path = log_dir / f"train_history_{args.model}_{args.ablation}.json"
 
     start_epoch = 1
+    best_forensic_score = -1.0
     best_vid_auc = -1.0
+    best_pix_dice = -1.0
     history: List[Dict[str, Any]] = []
     patience_counter = 0
 
@@ -793,10 +832,12 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
                 logger.warning("Optimizer durumu yüklenemedi (%s), sıfırdan devam ediliyor.", e)
 
         start_epoch = ckpt_data.get("epoch", 0) + 1
+        best_forensic_score = float(ckpt_data.get("best_forensic_score", -1.0))
         best_vid_auc = float(ckpt_data.get("best_video_auc", -1.0))
+        best_pix_dice = float(ckpt_data.get("best_pixel_dice", -1.0))
         patience_counter = int(ckpt_data.get("patience_counter", 0))
-        logger.info("--> Kaldığı yer: Epoch %d | Önceki En İyi Video-AUC: %.4f | Sabır: %d",
-                    start_epoch, best_vid_auc, patience_counter)
+        logger.info("--> Kaldığı yer: Epoch %d | En İyi Forensic: %.4f | Video-AUC: %.4f | PixDice: %.4f | Sabır: %d",
+                    start_epoch, best_forensic_score, best_vid_auc, best_pix_dice, patience_counter)
 
         if history_path.is_file():
             try:
@@ -804,8 +845,12 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
                     old_hist_data = json.load(f)
                 if isinstance(old_hist_data, dict) and "history" in old_hist_data:
                     history = [h for h in old_hist_data["history"] if h.get("epoch", 0) < start_epoch]
+                    if best_forensic_score <= 0 and "best_forensic_score" in old_hist_data:
+                        best_forensic_score = float(old_hist_data["best_forensic_score"])
                     if best_vid_auc <= 0 and "best_video_auc" in old_hist_data:
                         best_vid_auc = float(old_hist_data["best_video_auc"])
+                    if best_pix_dice <= 0 and "best_pixel_dice" in old_hist_data:
+                        best_pix_dice = float(old_hist_data["best_pixel_dice"])
             except Exception as ex:
                 logger.warning("Geçmiş log dosyası okunamadı: %s", ex)
 
@@ -829,6 +874,12 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
 
     for epoch in range(start_epoch, epochs + 1):
         t0 = time.perf_counter()
+        if is_phdnet and args.ablation != "no_ccm":
+            if args.ccm_warmup_epochs > 0:
+                criterion.lambda_ccm = args.lambda_ccm * min(1.0, epoch / max(1, args.ccm_warmup_epochs))
+            else:
+                criterion.lambda_ccm = args.lambda_ccm
+
         train_res = train_one_epoch(
             model=model,
             criterion=criterion,
@@ -866,18 +917,20 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
         opt_th = val_video.get("optimal_threshold", 0.5)
         opt_f1 = val_video.get("opt_f1", val_video["f1"])
         opt_acc = val_video.get("opt_accuracy", val_video["accuracy"])
+        pix_dice = val_stats["val_pixel_dice"]
+        forensic_score = round(0.75 * val_video["auc"] + 0.25 * (pix_dice if pix_dice is not None else 0.0), 4)
 
         logger.info(
             "Epoch [%d/%d] (%.1fs) | Train=%.4f (BCE=%.4f, CCM=%.4f, Dice=%.4f) | "
             "Val=%.4f (BCE=%.4f, CCM=%.4f, Dice=%.4f | PixDice=%.4f, PixIoU=%.4f) | "
-            "Kare AUC=%.4f | Video AUC=%.4f, EER=%.4f | "
+            "Kare AUC=%.4f | Video AUC=%.4f, EER=%.4f | Forensic=%.4f | "
             "F1(0.5)=%.4f | Opt-F1(τ=%.2f)=%.4f, Opt-Acc=%.4f | LR=%.2e",
             epoch, epochs, dt,
             train_res["loss"], train_res["bce"], train_res["ccm"], train_res["dice"],
             val_stats["val_loss"], val_stats["val_bce"], val_stats["val_ccm"], val_stats["val_dice"],
-            val_stats["val_pixel_dice"], val_stats["val_pixel_iou"],
+            pix_dice, val_stats["val_pixel_iou"],
             val_frame["auc"],
-            val_video["auc"], val_video["eer"],
+            val_video["auc"], val_video["eer"], forensic_score,
             val_video["f1"], opt_th, opt_f1, opt_acc,
             current_lr,
         )
@@ -892,8 +945,9 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
             "val_bce": val_stats["val_bce"],
             "val_ccm": val_stats["val_ccm"],
             "val_dice": val_stats["val_dice"],
-            "val_pixel_dice": val_stats["val_pixel_dice"],
+            "val_pixel_dice": pix_dice,
             "val_pixel_iou": val_stats["val_pixel_iou"],
+            "forensic_score": forensic_score,
             "frame_metrics": val_frame,
             "video_metrics": val_video,
             "lr": current_lr,
@@ -901,31 +955,59 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
         }
         history.append(epoch_record)
 
-        # En iyi kontrol noktası kaydı (EMA Video-AUC bazlı)
+        # Bağımsız en iyi sınıflandırma ve lokalizasyon kontrol noktaları + bileşik Forensic kontrol noktası
         vid_auc = val_video["auc"]
-        early_stop_triggered = False
+        best_model_state = ema.ema.state_dict() if ema is not None else model.state_dict()
+        ckpt_base_payload = {
+            "epoch": epoch,
+            "model_name": args.model,
+            "ablation_mode": args.ablation,
+            "model_state_dict": best_model_state,
+            "optimizer_state_dict": optimizer.state_dict(),
+            "forensic_score": forensic_score,
+            "frame_metrics": val_frame,
+            "video_metrics": val_video,
+            "args": vars(args),
+        }
+
         if vid_auc > best_vid_auc:
             best_vid_auc = vid_auc
-            patience_counter = 0
-            best_model_state = ema.ema.state_dict() if ema is not None else model.state_dict()
             torch.save({
-                "epoch": epoch,
-                "model_name": args.model,
-                "ablation_mode": args.ablation,
-                "model_state_dict": best_model_state,
-                "optimizer_state_dict": optimizer.state_dict(),
+                **ckpt_base_payload,
+                "best_forensic_score": max(best_forensic_score, forensic_score),
                 "best_video_auc": best_vid_auc,
-                "frame_metrics": val_frame,
-                "video_metrics": val_video,
-                "args": vars(args),
+                "best_pixel_dice": max(best_pix_dice, pix_dice if pix_dice is not None else -1.0),
+            }, best_cls_ckpt_path)
+            logger.info("  --> Yeni en iyi Video-AUC kaydedildi: %.4f -> %s", best_vid_auc, best_cls_ckpt_path)
+
+        if pix_dice is not None and pix_dice > best_pix_dice:
+            best_pix_dice = pix_dice
+            torch.save({
+                **ckpt_base_payload,
+                "best_forensic_score": max(best_forensic_score, forensic_score),
+                "best_video_auc": best_vid_auc,
+                "best_pixel_dice": best_pix_dice,
+            }, best_loc_ckpt_path)
+            logger.info("  --> Yeni en iyi Pixel-Dice kaydedildi: %.4f -> %s", best_pix_dice, best_loc_ckpt_path)
+
+        early_stop_triggered = False
+        if forensic_score > best_forensic_score:
+            best_forensic_score = forensic_score
+            patience_counter = 0
+            torch.save({
+                **ckpt_base_payload,
+                "best_forensic_score": best_forensic_score,
+                "best_video_auc": best_vid_auc,
+                "best_pixel_dice": best_pix_dice,
             }, best_ckpt_path)
-            logger.info("  --> Yeni en iyi model kaydedildi! Video-AUC: %.4f -> %s", best_vid_auc, best_ckpt_path)
+            logger.info("  --> Yeni en iyi bileşik model kaydedildi! Forensic=%.4f (AUC=%.4f, PixDice=%.4f) -> %s",
+                        best_forensic_score, vid_auc, pix_dice if pix_dice is not None else 0.0, best_ckpt_path)
         else:
             patience_counter += 1
             if args.early_stop_patience > 0:
                 logger.info(
-                    "  --> Video-AUC gelişmedi (sabır: %d/%d, en iyi: %.4f, min_epochs: %d).",
-                    patience_counter, args.early_stop_patience, best_vid_auc, args.min_epochs
+                    "  --> Forensic skor gelişmedi (sabır: %d/%d, en iyi: %.4f, min_epochs: %d).",
+                    patience_counter, args.early_stop_patience, best_forensic_score, args.min_epochs
                 )
                 if epoch >= args.min_epochs and patience_counter >= args.early_stop_patience:
                     early_stop_triggered = True
@@ -938,7 +1020,10 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
             "model_state_dict": model.state_dict(),
             "optimizer_state_dict": optimizer.state_dict(),
             "patience_counter": patience_counter,
+            "forensic_score": forensic_score,
+            "best_forensic_score": best_forensic_score,
             "best_video_auc": best_vid_auc,
+            "best_pixel_dice": best_pix_dice,
             "frame_metrics": val_frame,
             "video_metrics": val_video,
             "args": vars(args),
@@ -952,13 +1037,15 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
             json.dump({
                 "model": args.model,
                 "ablation": args.ablation,
+                "best_forensic_score": best_forensic_score,
                 "best_video_auc": best_vid_auc,
+                "best_pixel_dice": best_pix_dice,
                 "history": history,
             }, f, indent=2)
 
         if early_stop_triggered:
             logger.info(
-                "Erken durdurma (Early Stopping) tetiklendi: Video-AUC %d epoch boyunca gelişmedi.",
+                "Erken durdurma (Early Stopping) tetiklendi: Forensic skor %d epoch boyunca gelişmedi.",
                 patience_counter
             )
             break
@@ -1042,8 +1129,12 @@ def parse_args(raw_args: Optional[List[str]] = None) -> argparse.Namespace:
                         help="ModelEMA kullanımını kapat")
     parser.add_argument("--lambda_dice", type=float, default=1.0,
                         help="Dice lokalizasyon kaybı ağırlığı")
-    parser.add_argument("--lambda_ccm", type=float, default=0.5,
+    parser.add_argument("--lambda_ccm", type=float, default=0.15,
                         help="Kontrastif kayıp (L_CCM) ağırlığı")
+    parser.add_argument("--ccm_warmup_epochs", type=int, default=3,
+                        help="CCM kaybı ağırlığı için doğrusal ısınma epoch sayısı")
+    parser.add_argument("--ccm_real_margin", type=float, default=0.65,
+                        help="CCM gerçek-merkez ayrım marjı")
     parser.add_argument("--min_epochs", type=int, default=12,
                         help="Erken durdurmanın devreye girebileceği minimum epoch sayısı")
     parser.add_argument("--early_stop_patience", type=int, default=8,

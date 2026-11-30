@@ -431,6 +431,7 @@ def evaluate_protocol2_cross_manipulation(
                 target_size=224,
             )
 
+        collect_masks = bool(is_phdnet and unseen_manip == "DeepFakeDetection")
         inf = run_dataset_inference(
             model=model,
             dataset=ds,
@@ -438,20 +439,45 @@ def evaluate_protocol2_cross_manipulation(
             num_workers=0 if args.smoke_test else args.num_workers,
             device=device,
             is_phdnet=is_phdnet,
-            collect_masks=False,
+            collect_masks=collect_masks,
             prefetch_factor=getattr(args, "prefetch_factor", 2),
         )
 
-        vids_comp = [f"{v}_{c}" for v, c in zip(inf["video_ids"], inf["compressions"])]
-        frame_m = compute_classification_metrics(inf["labels"], inf["probs"])
-        video_m = aggregate_video_metrics(vids_comp, inf["labels"], inf["probs"])
-        video_roc = compute_video_roc(vids_comp, inf["labels"], inf["probs"])
+        labels = inf["labels"]
+        probs = inf["probs"]
+        vids = inf["video_ids"]
+        comps = np.array(inf["compressions"])
 
-        results[unseen_manip] = {
-            "samples": len(inf["labels"]),
+        vids_comp = [f"{v}_{c}" for v, c in zip(vids, comps)]
+        frame_m = compute_classification_metrics(labels, probs)
+        video_m = aggregate_video_metrics(vids_comp, labels, probs)
+        video_roc = compute_video_roc(vids_comp, labels, probs)
+
+        manip_entry: Dict[str, Any] = {
+            "samples": len(labels),
             "frame_metrics": frame_m,
             "video_metrics": video_m,
         }
+
+        for comp_tag in ("c23", "c40"):
+            idx_c = (comps == comp_tag)
+            if np.sum(idx_c) > 0:
+                c_vids = [vids[i] for i, b in enumerate(idx_c) if b]
+                c_frame = compute_classification_metrics(labels[idx_c], probs[idx_c])
+                c_video = aggregate_video_metrics(c_vids, labels[idx_c], probs[idx_c])
+                c_roc = compute_video_roc(c_vids, labels[idx_c], probs[idx_c])
+            else:
+                c_frame, c_video, c_roc = frame_m, video_m, video_roc
+            manip_entry[f"compression_{comp_tag}"] = {
+                "frame_metrics": c_frame,
+                "video_metrics": c_video,
+            }
+            roc_dict[f"{unseen_manip}_{comp_tag}"] = c_roc
+
+        if collect_masks and inf.get("pixel_metrics", {}).get("dice") is not None:
+            manip_entry["pixel_localization"] = inf["pixel_metrics"]
+
+        results[unseen_manip] = manip_entry
         roc_dict[unseen_manip] = video_roc
 
     return results, roc_dict
@@ -739,6 +765,13 @@ def run_full_evaluation(args: argparse.Namespace) -> Dict[str, Any]:
     for k, v in proto2.items():
         vm = v["video_metrics"]
         print(f"  {k:<18} : Video-AUC: {vm['auc']:.4f} | EER: {vm['eer']:.4f} | Sabit F1: {vm['f1']:.4f} | Optimal F1: {vm.get('opt_f1', vm['f1']):.4f} (τ={vm.get('optimal_threshold', 0.5):.2f})")
+        c23_vm = v.get("compression_c23", {}).get("video_metrics")
+        c40_vm = v.get("compression_c40", {}).get("video_metrics")
+        if c23_vm is not None and c40_vm is not None:
+            print(f"    ├─ c23 / c40     : c23 Video-AUC={c23_vm['auc']:.4f} (EER={c23_vm['eer']:.4f}) | c40 Video-AUC={c40_vm['auc']:.4f} (EER={c40_vm['eer']:.4f})")
+        pix_loc = v.get("pixel_localization")
+        if isinstance(pix_loc, dict) and pix_loc.get("dice") is not None:
+            print(f"    └─ Piksel Lok.   : Dice={pix_loc['dice']:.4f} | IoU={pix_loc['iou']:.4f}")
 
     print("\n--- PROTOKOL 3: Celeb-DF v2 Cross-Dataset (Sıfır-Atış) ---")
     p3_vid = proto3["video_metrics"]

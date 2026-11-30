@@ -130,7 +130,7 @@ class DynamicFreqSpatialCalibration(nn.Module):
             nn.SiLU(inplace=True),
         )
         if use_cross_gating:
-            # Kanal-uzamsal karşılıklı kalibrasyon kapıları
+            # Kanal-uzamsal karşılıklı kalibrasyon kapıları (sıfır-ilklendirmeli artık füzyon)
             self.s_to_f_gate = nn.Sequential(
                 nn.AdaptiveAvgPool2d(1),
                 nn.Conv2d(spatial_dim, spatial_dim // 4, kernel_size=1),
@@ -142,41 +142,38 @@ class DynamicFreqSpatialCalibration(nn.Module):
                 nn.Conv2d(spatial_dim, 1, kernel_size=3, padding=1, bias=True),
                 nn.Sigmoid(),
             )
-            self.fuse = nn.Sequential(
-                nn.Conv2d(spatial_dim * 2, out_dim, kernel_size=1, bias=False),
-                nn.BatchNorm2d(out_dim),
-                nn.SiLU(inplace=True),
-                nn.Conv2d(out_dim, out_dim, kernel_size=3, padding=1, groups=out_dim, bias=False),
-                nn.BatchNorm2d(out_dim),
-                nn.SiLU(inplace=True),
-                nn.Conv2d(out_dim, out_dim, kernel_size=1, bias=False),
-                nn.BatchNorm2d(out_dim),
-                nn.SiLU(inplace=True),
-            )
-        else:
-            # Ablasyon modu (no_dfsc): Doğrudan toplama sonrası projeksiyon
-            self.out_proj = nn.Sequential(
-                nn.Conv2d(spatial_dim, out_dim, kernel_size=1, bias=False),
-                nn.BatchNorm2d(out_dim),
-                nn.SiLU(inplace=True),
-            )
+            self.gamma_s = nn.Parameter(torch.zeros(1, spatial_dim, 1, 1))
+            self.gamma_f = nn.Parameter(torch.zeros(1, spatial_dim, 1, 1))
+
+        self.out_proj = nn.Sequential(
+            nn.Conv2d(spatial_dim, out_dim, kernel_size=1, bias=False),
+            nn.BatchNorm2d(out_dim),
+            nn.SiLU(inplace=True),
+            nn.Conv2d(out_dim, out_dim, kernel_size=3, padding=1, groups=out_dim, bias=False),
+            nn.BatchNorm2d(out_dim),
+            nn.SiLU(inplace=True),
+        )
 
     def forward(self, f_spatial: torch.Tensor, f_freq: torch.Tensor) -> torch.Tensor:
         freq_proj = self.freq_align(f_freq)
         if not self.use_cross_gating:
             return self.out_proj(f_spatial + freq_proj)
-        cal_freq = freq_proj * (1.0 + self.s_to_f_gate(f_spatial))
-        cal_spat = f_spatial * (1.0 + self.f_to_s_gate(freq_proj))
-        return self.fuse(torch.cat([cal_spat, cal_freq], dim=1))
+        h = (
+            f_spatial
+            + freq_proj
+            + self.gamma_s * (f_spatial * (self.f_to_s_gate(freq_proj) - 0.5))
+            + self.gamma_f * (freq_proj * (self.s_to_f_gate(f_spatial) - 0.5))
+        )
+        return self.out_proj(h)
 
 
 class LocalizationHead(nn.Module):
-    """Çok ölçekli adli lokalizasyon ısı haritası çözücüsü (14x14 + 28x28 -> 224x224 maske logiti).
+    """Çok ölçekli adli lokalizasyon ısı haritası çözücüsü (14x14 + 28x28 + 56x56 -> 224x224 maske logiti).
 
-    QPC Sınır Rehberliği (`phase_attn`) ile 112x112 aşamasında kenar kapılaması.
+    Hafif derinlemesine ayrılabilir FPN + QPC Sınır Rehberliği (`qpc_map`) ile 112x112 aşamasında kenar kapılaması.
     """
 
-    def __init__(self, in_dim_14: int, skip_dim_28: int, mid_dim: int = 96) -> None:
+    def __init__(self, in_dim_14: int, skip_dim_28: int, skip_dim_56: int = 32, mid_dim: int = 96) -> None:
         super().__init__()
         self.up_14_to_28 = nn.Sequential(
             nn.Conv2d(in_dim_14, mid_dim, kernel_size=1, bias=False),
@@ -184,22 +181,36 @@ class LocalizationHead(nn.Module):
             nn.SiLU(inplace=True),
         )
         self.fuse_28 = nn.Sequential(
-            nn.Conv2d(mid_dim + skip_dim_28, mid_dim, kernel_size=3, padding=1, bias=False),
+            nn.Conv2d(mid_dim + skip_dim_28, mid_dim, kernel_size=1, bias=False),
+            nn.BatchNorm2d(mid_dim),
+            nn.SiLU(inplace=True),
+            nn.Conv2d(mid_dim, mid_dim, kernel_size=3, padding=1, groups=mid_dim, bias=False),
+            nn.BatchNorm2d(mid_dim),
+            nn.SiLU(inplace=True),
+            nn.Conv2d(mid_dim, mid_dim, kernel_size=1, bias=False),
             nn.BatchNorm2d(mid_dim),
             nn.SiLU(inplace=True),
         )
+        self.skip_56_proj = nn.Sequential(
+            nn.Conv2d(skip_dim_56, 32, kernel_size=1, bias=False),
+            nn.BatchNorm2d(32),
+            nn.SiLU(inplace=True),
+        )
         self.decode_56 = nn.Sequential(
-            nn.Conv2d(mid_dim, mid_dim // 2, kernel_size=3, padding=1, bias=False),
-            nn.BatchNorm2d(mid_dim // 2),
+            nn.Conv2d(mid_dim + 32, 48, kernel_size=1, bias=False),
+            nn.BatchNorm2d(48),
+            nn.SiLU(inplace=True),
+            nn.Conv2d(48, 48, kernel_size=3, padding=1, groups=48, bias=False),
+            nn.BatchNorm2d(48),
             nn.SiLU(inplace=True),
         )
         self.decode_112 = nn.Sequential(
-            nn.Conv2d(mid_dim // 2, 24, kernel_size=3, padding=1, bias=False),
+            nn.Conv2d(48, 24, kernel_size=3, padding=1, bias=False),
             nn.BatchNorm2d(24),
             nn.SiLU(inplace=True),
         )
         self.edge_guide = nn.Sequential(
-            nn.Conv2d(1, 24, kernel_size=3, padding=1, bias=False),
+            nn.Conv2d(3, 24, kernel_size=3, padding=1, bias=False),
             nn.BatchNorm2d(24),
             nn.Sigmoid(),
         )
@@ -210,19 +221,24 @@ class LocalizationHead(nn.Module):
         fused_14: torch.Tensor,
         fused_28: torch.Tensor,
         out_hw: Tuple[int, int],
+        s_56_gated: Optional[torch.Tensor] = None,
+        qpc_map: Optional[torch.Tensor] = None,
         phase_attn: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
         x = F.interpolate(self.up_14_to_28(fused_14), size=fused_28.shape[-2:], mode="bilinear", align_corners=False)
         x = self.fuse_28(torch.cat([x, fused_28], dim=1))
         x = F.interpolate(x, scale_factor=2.0, mode="bilinear", align_corners=False)
-        x = self.decode_56(x)
+        s56 = (
+            self.skip_56_proj(s_56_gated)
+            if s_56_gated is not None
+            else x.new_zeros(x.shape[0], 32, x.shape[2], x.shape[3])
+        )
+        x = self.decode_56(torch.cat([x, s56], dim=1))
         x = F.interpolate(x, scale_factor=2.0, mode="bilinear", align_corners=False)
         feat_112 = self.decode_112(x)
-        if phase_attn is not None:
-            edge = phase_attn.mean(dim=1, keepdim=True)
-            if edge.shape[-2:] != feat_112.shape[-2:]:
-                edge = F.interpolate(edge, size=feat_112.shape[-2:], mode="bilinear", align_corners=False)
-            feat_112 = feat_112 * (1.0 + self.edge_guide(edge))
+        if qpc_map is not None:
+            qpc_112 = F.adaptive_max_pool2d(qpc_map, feat_112.shape[-2:])
+            feat_112 = feat_112 * (1.0 + self.edge_guide(qpc_112))
         logits_112 = self.final_conv(feat_112)
         return F.interpolate(logits_112, size=out_hw, mode="bilinear", align_corners=False)
 
@@ -385,7 +401,12 @@ class PHDNet(nn.Module):
             nn.BatchNorm1d(256),
             nn.SiLU(inplace=True),
         )
-        self.contrastive_head = nn.Linear(256, embed_dim, bias=True)
+        self.contrastive_head = nn.Sequential(
+            nn.Linear(256, 256, bias=False),
+            nn.BatchNorm1d(256),
+            nn.SiLU(inplace=True),
+            nn.Linear(256, embed_dim, bias=True),
+        )
         self.classifier = nn.Sequential(
             nn.Dropout(p=dropout),
             nn.Linear(256, 128),
@@ -394,7 +415,7 @@ class PHDNet(nn.Module):
         )
 
         # Başlık 2: Adli Lokalizasyon Isı Haritası
-        self.localization_head = LocalizationHead(in_dim_14=352, skip_dim_28=160, mid_dim=96)
+        self.localization_head = LocalizationHead(in_dim_14=352, skip_dim_28=160, skip_dim_56=c_56, mid_dim=96)
 
     def forward(
         self,
@@ -461,14 +482,14 @@ class PHDNet(nn.Module):
         if self.ablation_mode == "no_lfg":
             f_28 = s_28.new_zeros(b, 96, s_28.shape[2], s_28.shape[3])
             f_14 = s_14.new_zeros(b, 160, s_14.shape[2], s_14.shape[3])
-            her_stats = {"her_global": s_28.new_zeros(b, 3)}
+            her_stats = {"her_global": s_28.new_zeros(b)}
         elif self.ablation_mode == "classical_freq":
             class_feats = self.classical_extractor(rgb)["combined_features"]
             f_28_vec = self.classical_proj_28(class_feats)
             f_28 = f_28_vec.unsqueeze(-1).unsqueeze(-1).expand(-1, -1, s_28.shape[2], s_28.shape[3]).contiguous()
             f_14_vec = self.classical_proj_14(class_feats)
             f_14 = f_14_vec.unsqueeze(-1).unsqueeze(-1).expand(-1, -1, s_14.shape[2], s_14.shape[3]).contiguous()
-            her_stats = {"her_global": s_28.new_zeros(b, 3)}
+            her_stats = {"her_global": s_28.new_zeros(b)}
         else:
             f_28, f_14, her_stats = self.freq_branch(dct_blocks=dct_blocks)
 
@@ -485,7 +506,12 @@ class PHDNet(nn.Module):
         # 5. Başlık 2: Lokalizasyon Maskesi (compute_mask=True ise)
         if compute_mask:
             mask_logits = self.localization_head(
-                fused_14, fused_28, out_hw=rgb.shape[-2:], phase_attn=phase_attn
+                fused_14,
+                fused_28,
+                out_hw=rgb.shape[-2:],
+                s_56_gated=s_56_gated,
+                qpc_map=(qpc_map if self.ablation_mode != "no_qpc" else None),
+                phase_attn=phase_attn,
             )
         else:
             mask_logits = None
@@ -515,26 +541,36 @@ class DiceLoss(nn.Module):
         return (1.0 - dice).mean()
 
 
+def _soft_dice_probs(probs: torch.Tensor, targets: torch.Tensor, smooth: float = 1.0) -> torch.Tensor:
+    probs_f = probs.flatten(1)
+    targets_f = targets.float().flatten(1)
+    intersection = (probs_f * targets_f).sum(dim=1)
+    denom = probs_f.sum(dim=1) + targets_f.sum(dim=1)
+    dice = (2.0 * intersection + smooth) / (denom + smooth)
+    return (1.0 - dice).mean()
+
+
 class CrossManipulationContrastiveLoss(nn.Module):
     """Çapraz Manipülasyon Kontrastif Kaybı (`L_CCM`).
 
     L2-normalize gömmeler `z_i in S^{d-1}` ve ikili etiketler `y_i in {0: gerçek, 1: sahte}` için:
     1) Gerçek yüz hiperküresel başlık terimi (`L_real`):
        `L_real = mean_{i != j, y_i = y_j = 0} relu(real_margin - z_i^T z_j)^2`
-       Gerçek yüz temsillerini tek bir 0D noktaya çökertmeden hiperküresel başlık (`real_margin = 0.85`)
+       Gerçek yüz temsillerini tek bir 0D noktaya çökertmeden hiperküresel başlık (`real_margin = 0.65`)
        içinde tutar.
     2) Gerçek-Sahte marjlı ayrıştırma terimi (`L_sep`):
        Karesel menteşe (hinge) marjı + sıcaklık ölçekli Log-Sum-Exp hard-negative itme terimi:
        `hinge_sep = mean_{i in I_real, k in I_fake} relu(z_i^T z_k - margin)^2`
        `hard_neg = temperature * log1p(mean(exp((z_i^T z_k - margin) / temperature)))`
        `L_sep = hinge_sep + 0.5 * hard_neg`
-    `L_CCM = L_real + L_sep`.
+    3) Opsiyonel SBI-to-Dataset-Fake köprü terimi (`L_bridge`, `is_sbi` verildiğinde).
+    `L_CCM = L_real + L_sep + L_bridge`.
     """
 
     def __init__(
         self,
         margin: float = 0.15,
-        real_margin: float = 0.85,
+        real_margin: float = 0.65,
         temperature: float = 0.10,
     ) -> None:
         super().__init__()
@@ -542,7 +578,12 @@ class CrossManipulationContrastiveLoss(nn.Module):
         self.real_margin = real_margin
         self.temperature = temperature
 
-    def forward(self, embeddings: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self,
+        embeddings: torch.Tensor,
+        labels: torch.Tensor,
+        is_sbi: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
         z = F.normalize(embeddings, p=2, dim=-1)
         y = labels.view(-1)
         real_idx = torch.nonzero(y == 0, as_tuple=False).squeeze(-1)
@@ -564,7 +605,16 @@ class CrossManipulationContrastiveLoss(nn.Module):
             hard_neg = self.temperature * torch.log1p(torch.exp(diff_scaled).mean())
             loss_sep = hinge_sep + 0.5 * hard_neg
 
-        return loss_real + loss_sep
+        loss_bridge = z.new_tensor(0.0)
+        if is_sbi is not None:
+            sbi_mask = is_sbi.bool().view(-1)
+            df_idx = torch.nonzero((y == 1) & (~sbi_mask), as_tuple=False).squeeze(-1)
+            sbi_idx = torch.nonzero((y == 1) & sbi_mask, as_tuple=False).squeeze(-1)
+            if df_idx.numel() >= 1 and sbi_idx.numel() >= 1:
+                sim_ds = z[df_idx] @ z[sbi_idx].t()
+                loss_bridge = 0.25 * F.relu(0.35 - sim_ds).square().mean()
+
+        return loss_real + loss_sep + loss_bridge
 
 
 class PHDNetMultiTaskLoss(nn.Module):
@@ -573,16 +623,16 @@ class PHDNetMultiTaskLoss(nn.Module):
     `mask_targets=None` veya `outputs["mask_logits"] is None` verildiğinde yerelleştirme kaybı
     hesaplanmaz ve çıktıda `dice_evaluated=False` olarak raporlanır.
     `has_mask` tensörü sağlandığında yalnızca `has_mask == True` olan örnekler için kısmi yerelleştirme
-    kaybı (`0.5 * BCEWithLogits + 0.5 * Dice`) hesaplanır.
+    kaybı (`0.45 * WBCE + 0.40 * Tversky + 0.15 * BoundaryDice`) hesaplanır.
     `label_smoothing`: İkili BCE kaybı için etiket yumuşatma (`y_smooth = y * (1 - eps) + 0.5 * eps`).
     """
 
     def __init__(
         self,
         lambda_dice: float = 1.0,
-        lambda_ccm: float = 0.5,
+        lambda_ccm: float = 0.15,
         ccm_margin: float = 0.15,
-        ccm_real_margin: float = 0.85,
+        ccm_real_margin: float = 0.65,
         ccm_temp: float = 0.10,
         label_smoothing: float = 0.05,
     ) -> None:
@@ -602,6 +652,7 @@ class PHDNetMultiTaskLoss(nn.Module):
         labels: torch.Tensor,
         mask_targets: Optional[torch.Tensor] = None,
         has_mask: Optional[torch.Tensor] = None,
+        is_sbi: Optional[torch.Tensor] = None,
     ) -> Dict[str, Any]:
         y_float = labels.float().view(-1, 1)
         if self.label_smoothing > 0.0:
@@ -611,7 +662,7 @@ class PHDNetMultiTaskLoss(nn.Module):
             y_target = y_float
 
         l_bce = self.bce(outputs["logits"], y_target)
-        l_ccm = self.ccm(outputs["embedding"], labels.view(-1))
+        l_ccm = self.ccm(outputs["embedding"], labels.view(-1), is_sbi=is_sbi)
         total = l_bce + self.lambda_ccm * l_ccm
 
         mask_logits = outputs.get("mask_logits")
@@ -628,12 +679,24 @@ class PHDNetMultiTaskLoss(nn.Module):
                 m_targets = mask_targets.float()
 
             if m_logits is not None and m_targets is not None:
-                l_loc_bce = F.binary_cross_entropy_with_logits(m_logits, m_targets)
+                b_gt = (F.max_pool2d(m_targets, 5, 1, 2) + F.max_pool2d(-m_targets, 5, 1, 2)).clamp(0.0, 1.0)
+                w_pix = 1.0 + 1.0 * m_targets + 3.0 * b_gt
+                l_wbce = (w_pix * F.binary_cross_entropy_with_logits(m_logits, m_targets, reduction="none")).mean()
                 pos_mask = m_targets.flatten(1).sum(dim=1) > 0
                 if pos_mask.any():
-                    l_loc = 0.5 * l_loc_bce + 0.5 * self.dice(m_logits[pos_mask], m_targets[pos_mask])
+                    probs_pos = torch.sigmoid(m_logits[pos_mask])
+                    targets_pos = m_targets[pos_mask]
+                    probs_f = probs_pos.flatten(1)
+                    targets_f = targets_pos.flatten(1)
+                    tp = (probs_f * targets_f).sum(dim=1)
+                    fp = (probs_f * (1.0 - targets_f)).sum(dim=1)
+                    fn = ((1.0 - probs_f) * targets_f).sum(dim=1)
+                    l_tversky = (1.0 - (tp + 1.0) / (tp + 0.4 * fp + 0.6 * fn + 1.0)).mean()
+                    b_gt_pos = b_gt[pos_mask]
+                    l_bdice = _soft_dice_probs(probs_pos * b_gt_pos, b_gt_pos, smooth=1.0)
+                    l_loc = 0.45 * l_wbce + 0.40 * l_tversky + 0.15 * l_bdice
                 else:
-                    l_loc = l_loc_bce
+                    l_loc = l_wbce
                 total = total + self.lambda_dice * l_loc
                 dice_val = float(l_loc.detach().item())
                 dice_eval = True

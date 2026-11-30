@@ -540,10 +540,11 @@ class DeepfakeFaceDataset(Dataset):
         return len(self.samples)
 
     def _generate_sbi(self, rgb_np: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-        """Gerçek yüzden çalışma anında Self-Blended Images (SBI) sahte örneği üretir.
+        """Gerçek yüzden çalışma anında Anatomik-Spektral Self-Blended Images (SBI) üretir.
 
-        İki kopyadan biri hafif renk/parlaklık/kontrast kayması ve afin/ölçek bükmesi ile
-        artırılır, ardından yumuşak eliptik/poligonal maske (M in [0, 1]) ile harmanlanır.
+        Anatomik 14-noktalı yüz kabuğu ile YCrCb cilt olasılığı kesiştirilir; kaynak kopyaya
+        mikro-afin bükme, %70 olasılıkla çözünürlük/spektral düşürme-yükseltme ve hafif Lab
+        renk/parlaklık kayması uygulanıp çok ölçekli yumuşak sınır ile harmanlanır.
         """
         h, w = rgb_np.shape[:2]
         I_base = rgb_np.copy()
@@ -553,55 +554,85 @@ class DeepfakeFaceDataset(Dataset):
         b1 = random.uniform(-10.0, 10.0)
         copy1 = np.clip(I_base.astype(np.float32) * a1 + b1, 0.0, 255.0)
 
-        # Kopya 2 (Kaynak / Bükülmüş): Afin/ölçek bükme + parlaklık/kontrast/renk kayması
+        # Kopya 2 (Kaynak): Mikro-afin hizalama bükmesi
         cx, cy = w / 2.0, h / 2.0
-        angle = random.uniform(-10.0, 10.0)
-        scale = random.uniform(0.92, 1.08)
-        tx = random.uniform(-8.0, 8.0)
-        ty = random.uniform(-8.0, 8.0)
+        angle = random.uniform(-2.5, 2.5)
+        scale = random.uniform(0.975, 1.025)
+        tx = random.uniform(-3.0, 3.0)
+        ty = random.uniform(-3.0, 3.0)
         M_aff = cv2.getRotationMatrix2D((cx, cy), angle, scale)
         M_aff[0, 2] += tx
         M_aff[1, 2] += ty
         warped2 = cv2.warpAffine(I_base, M_aff, (w, h), borderMode=cv2.BORDER_REFLECT)
 
-        a2 = 1.0 + random.uniform(-0.15, 0.15)
-        b2 = random.uniform(-20.0, 20.0)
-        copy2 = np.clip(warped2.astype(np.float32) * a2 + b2, 0.0, 255.0)
+        # %70 olasılıkla çözünürlük / spektral uyumsuzluk (downscale -> upscale)
+        if random.random() < 0.70:
+            s = random.choice([64, 80, 96, 112, 144])
+            interp_up = random.choice([cv2.INTER_LINEAR, cv2.INTER_CUBIC])
+            small = cv2.resize(warped2, (s, s), interpolation=cv2.INTER_AREA)
+            warped2 = cv2.resize(small, (w, h), interpolation=interp_up)
 
-        # Renk tonu ve doygunluk kayması
-        hsv2 = cv2.cvtColor(copy2.astype(np.uint8), cv2.COLOR_RGB2HSV).astype(np.float32)
-        hsv2[:, :, 0] = (hsv2[:, :, 0] + random.uniform(-10.0, 10.0)) % 180.0
-        hsv2[:, :, 1] = np.clip(hsv2[:, :, 1] * random.uniform(0.85, 1.15), 0.0, 255.0)
-        copy2_final = cv2.cvtColor(hsv2.astype(np.uint8), cv2.COLOR_HSV2RGB).astype(np.float32)
+        # Hafif Lab renk/parlaklık kayması + kontrast/parlaklık jitter
+        lab2 = cv2.cvtColor(warped2, cv2.COLOR_RGB2LAB).astype(np.float32)
+        lab2[:, :, 0] = np.clip(lab2[:, :, 0] + random.uniform(-6.0, 6.0), 0.0, 255.0)
+        lab2[:, :, 1] = np.clip(lab2[:, :, 1] + random.uniform(-4.0, 4.0), 0.0, 255.0)
+        lab2[:, :, 2] = np.clip(lab2[:, :, 2] + random.uniform(-4.0, 4.0), 0.0, 255.0)
+        rgb_lab = cv2.cvtColor(lab2.astype(np.uint8), cv2.COLOR_LAB2RGB).astype(np.float32)
+        a2 = random.uniform(0.92, 1.08)
+        b2 = random.uniform(-12.0, 12.0)
+        copy2_final = np.clip(rgb_lab * a2 + b2, 0.0, 255.0)
 
-        # Rastgele yumuşak eliptik veya çokgen yüz maskesi (M in [0, 1]^(H, W))
-        mask_raw = np.zeros((h, w), dtype=np.uint8)
-        if random.random() < 0.5:
-            # Eliptik maske
-            el_cx = int(cx + random.uniform(-0.08, 0.08) * w)
-            el_cy = int(cy + random.uniform(-0.08, 0.08) * h)
-            rx = int(random.uniform(0.22, 0.38) * w)
-            ry = int(random.uniform(0.26, 0.44) * h)
-            el_angle = random.uniform(-25.0, 25.0)
-            cv2.ellipse(mask_raw, (el_cx, el_cy), (rx, ry), el_angle, 0, 360, 255, -1)
+        # Anatomik 14-noktalı yüz kabuğu (SCRFD kutusu içinde ±%4 elastik titreşim)
+        canonical_pts = [
+            (0.50, 0.18), (0.64, 0.21), (0.74, 0.31), (0.78, 0.45),
+            (0.75, 0.60), (0.67, 0.74), (0.58, 0.83), (0.50, 0.86),
+            (0.42, 0.83), (0.33, 0.74), (0.25, 0.60), (0.22, 0.45),
+            (0.26, 0.31), (0.36, 0.21),
+        ]
+        pts = []
+        for xf, yf in canonical_pts:
+            px = int(np.clip((xf + random.uniform(-0.04, 0.04)) * w, 0, w - 1))
+            py = int(np.clip((yf + random.uniform(-0.04, 0.04)) * h, 0, h - 1))
+            pts.append([px, py])
+        M_hull = np.zeros((h, w), dtype=np.uint8)
+        cv2.fillPoly(M_hull, [np.array(pts, dtype=np.int32).reshape((-1, 1, 2))], 1)
+
+        # %25 olasılıkla üst yüz (y <= 0.60H) veya alt yüz (y >= 0.45H) alt-bölge maskesi
+        if random.random() < 0.25:
+            if random.random() < 0.5:
+                M_hull[int(0.60 * h) + 1 :, :] = 0
+            else:
+                M_hull[: int(0.45 * h), :] = 0
+
+        # YCrCb cilt olasılığı kesişimi (merkez yüz yamasından uyarlamalı istatistik)
+        ycrcb = cv2.cvtColor(I_base, cv2.COLOR_RGB2YCrCb).astype(np.float32)
+        cr = ycrcb[:, :, 1]
+        cb = ycrcb[:, :, 2]
+        c_cr = cr[int(0.35 * h) : int(0.65 * h), int(0.35 * w) : int(0.65 * w)]
+        c_cb = cb[int(0.35 * h) : int(0.65 * h), int(0.35 * w) : int(0.65 * w)]
+        mu_cr = float(c_cr.mean())
+        sigma_cr = max(8.0, float(c_cr.std()))
+        mu_cb = float(c_cb.mean())
+        sigma_cb = max(8.0, float(c_cb.std()))
+        skin_prob = np.exp(-0.5 * (((cr - mu_cr) / sigma_cr) ** 2 + ((cb - mu_cb) / sigma_cb) ** 2))
+        M_skin_bin = (skin_prob > 0.25).astype(np.uint8)
+        M_skin_bin = cv2.morphologyEx(M_skin_bin, cv2.MORPH_CLOSE, np.ones((5, 5), dtype=np.uint8))
+
+        M_0 = (M_hull > 0) & (M_skin_bin > 0)
+        if int(M_0.sum()) < int(0.05 * h * w):
+            mask_raw = (M_hull > 0).astype(np.uint8) * 255
         else:
-            # Rastgele çokgensel maske (6-10 köşe)
-            n_pts = random.randint(6, 10)
-            poly_cx = cx + random.uniform(-0.06, 0.06) * w
-            poly_cy = cy + random.uniform(-0.06, 0.06) * h
-            angles = sorted([random.uniform(0, 2 * math.pi) for _ in range(n_pts)])
-            pts = []
-            for ang in angles:
-                r = random.uniform(0.22, 0.42) * min(h, w)
-                px = int(np.clip(poly_cx + r * math.cos(ang), 0, w - 1))
-                py = int(np.clip(poly_cy + r * math.sin(ang), 0, h - 1))
-                pts.append([px, py])
-            pts_arr = np.array(pts, dtype=np.int32).reshape((-1, 1, 2))
-            cv2.fillPoly(mask_raw, [pts_arr], 255)
+            mask_raw = M_0.astype(np.uint8) * 255
 
-        # Maskeyi yumuşat (Gauss bulanıklaştırma) -> M in [0.0, 1.0]
-        ksize = random.choice([15, 21, 27, 33])
-        sigma = random.uniform(4.0, 10.0)
+        # Çok ölçekli sınır yumuşatma: isteğe bağlı 3x3 morfoloji + Gauss bulanıklaştırma
+        morph_r = random.random()
+        if morph_r < 0.33:
+            mask_raw = cv2.erode(mask_raw, np.ones((3, 3), dtype=np.uint8), iterations=1)
+        elif morph_r < 0.66:
+            mask_raw = cv2.dilate(mask_raw, np.ones((3, 3), dtype=np.uint8), iterations=1)
+
+        sigma = random.uniform(2.5, 9.0)
+        ksize = max(9, int(round(3.0 * sigma)) | 1)
         mask_smooth = cv2.GaussianBlur(mask_raw, (ksize, ksize), sigma)
         M = mask_smooth.astype(np.float32) / 255.0
 
@@ -610,8 +641,8 @@ class DeepfakeFaceDataset(Dataset):
         blended = (1.0 - M_3d) * copy1 + M_3d * copy2_final
         blended_rgb = np.clip(blended, 0.0, 255.0).astype(np.uint8)
 
-        # Adli ikili maske: mask = (M > 0.1)
-        mask_binary = ((M > 0.1).astype(np.float32) * 255.0).astype(np.uint8)
+        # Adli ikili maske: mask = (M > 0.15)
+        mask_binary = ((M > 0.15).astype(np.float32) * 255.0).astype(np.uint8)
 
         return blended_rgb, mask_binary
 
@@ -755,6 +786,7 @@ class DeepfakeFaceDataset(Dataset):
             "label": label,
             "mask": mask_tensor,
             "has_mask": has_mask,
+            "is_sbi": bool(manip == "SBI"),
             "video_id": video_id,
             "manipulation": manip,
             "compression": comp,
@@ -992,6 +1024,7 @@ class SyntheticSmokeDataset(Dataset):
             "label": item["label"],
             "mask": mask_tensor,
             "has_mask": item["has_mask"],
+            "is_sbi": False,
             "video_id": item["video_id"],
             "manipulation": item["manipulation"],
             "compression": item["compression"],
