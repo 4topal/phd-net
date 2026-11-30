@@ -265,6 +265,7 @@ class PHDNet(nn.Module):
         use_pretrained_backbone: bool = True,
         pretrained: Optional[bool] = None,
         drop_path_rate: float = 0.1,
+        dropout: float = 0.2,
         # Geriye dönük uyumluluk argümanları
         stem_dim: Optional[int] = None,
         stage_dims: Optional[Tuple[int, int, int]] = None,
@@ -305,6 +306,7 @@ class PHDNet(nn.Module):
                     model_name,
                     pretrained=True,
                     features_only=True,
+                    out_indices=(0, 1, 2),
                     drop_path_rate=drop_path_rate,
                 )
             except Exception as e:
@@ -320,11 +322,12 @@ class PHDNet(nn.Module):
                 model_name,
                 pretrained=False,
                 features_only=True,
+                out_indices=(0, 1, 2),
                 drop_path_rate=drop_path_rate,
             )
 
         feature_channels = self.spatial_backbone.feature_info.channels()
-        # EdgeNeXt-XS aşama kanal boyutları: [32, 64, 100, 192] (56x56, 28x28, 14x14, 7x7)
+        # EdgeNeXt-XS aşama kanal boyutları: [32, 64, 100] (56x56, 28x28, 14x14)
         c_56 = feature_channels[0]   # 32
         c_28 = feature_channels[1]   # 64
         c_14 = feature_channels[2]   # 100
@@ -384,7 +387,7 @@ class PHDNet(nn.Module):
         )
         self.contrastive_head = nn.Linear(256, embed_dim, bias=True)
         self.classifier = nn.Sequential(
-            nn.Dropout(p=0.2),
+            nn.Dropout(p=dropout),
             nn.Linear(256, 128),
             nn.SiLU(inplace=True),
             nn.Linear(128, 1),
@@ -618,21 +621,19 @@ class PHDNetMultiTaskLoss(nn.Module):
         if mask_targets is not None and mask_logits is not None:
             if has_mask is not None:
                 valid_idx = torch.nonzero(has_mask.view(-1).bool(), as_tuple=False).squeeze(-1)
-                if valid_idx.numel() > 0:
-                    m_logits = mask_logits[valid_idx]
-                    m_targets = mask_targets[valid_idx].float()
-                    l_loc = 0.5 * F.binary_cross_entropy_with_logits(m_logits, m_targets) + 0.5 * self.dice(
-                        m_logits, m_targets
-                    )
-                    total = total + self.lambda_dice * l_loc
-                    dice_val = float(l_loc.detach().item())
-                    dice_eval = True
+                m_logits = mask_logits[valid_idx] if valid_idx.numel() > 0 else None
+                m_targets = mask_targets[valid_idx].float() if valid_idx.numel() > 0 else None
             else:
                 m_logits = mask_logits
                 m_targets = mask_targets.float()
-                l_loc = 0.5 * F.binary_cross_entropy_with_logits(m_logits, m_targets) + 0.5 * self.dice(
-                    m_logits, m_targets
-                )
+
+            if m_logits is not None and m_targets is not None:
+                l_loc_bce = F.binary_cross_entropy_with_logits(m_logits, m_targets)
+                pos_mask = m_targets.flatten(1).sum(dim=1) > 0
+                if pos_mask.any():
+                    l_loc = 0.5 * l_loc_bce + 0.5 * self.dice(m_logits[pos_mask], m_targets[pos_mask])
+                else:
+                    l_loc = l_loc_bce
                 total = total + self.lambda_dice * l_loc
                 dice_val = float(l_loc.detach().item())
                 dice_eval = True

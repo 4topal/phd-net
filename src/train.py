@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import argparse
+from copy import deepcopy
 import json
 import logging
 import math
@@ -220,6 +221,58 @@ def aggregate_video_metrics(
 
 
 # ==============================================================================
+# Üstel Hareketli Ortalama (ModelEMA)
+# ==============================================================================
+
+class ModelEMA:
+    """Üstel Hareketli Ortalama (Exponential Moving Average — EMA) model ağırlık izleyicisi."""
+
+    def __init__(self, model: nn.Module, decay: float = 0.999) -> None:
+        self.ema: nn.Module = deepcopy(model).eval()
+        for param in self.ema.parameters():
+            param.requires_grad_(False)
+        self.decay: float = float(decay)
+        self.updates: int = 0
+
+    @torch.no_grad()
+    def update(self, model: nn.Module) -> None:
+        self.updates += 1
+        d = min(self.decay, (1.0 + self.updates) / (10.0 + self.updates))
+
+        model_params = dict(model.named_parameters())
+        for name, ema_param in self.ema.named_parameters():
+            src = model_params.get(name)
+            if src is None:
+                continue
+            if ema_param.dtype.is_floating_point:
+                ema_param.mul_(d).add_(src.detach().to(dtype=ema_param.dtype), alpha=1.0 - d)
+            else:
+                ema_param.copy_(src.detach())
+
+        model_buffers = dict(model.named_buffers())
+        for name, ema_buf in self.ema.named_buffers():
+            src = model_buffers.get(name)
+            if src is None:
+                continue
+            ema_buf.copy_(src.detach())
+
+    def state_dict(self) -> Dict[str, Any]:
+        return {
+            "ema_state_dict": self.ema.state_dict(),
+            "decay": self.decay,
+            "updates": self.updates,
+        }
+
+    def load_state_dict(self, state_dict: Dict[str, Any]) -> None:
+        if "ema_state_dict" in state_dict:
+            self.ema.load_state_dict(state_dict["ema_state_dict"], strict=False)
+            self.decay = float(state_dict.get("decay", self.decay))
+            self.updates = int(state_dict.get("updates", 0))
+        else:
+            self.ema.load_state_dict(state_dict, strict=False)
+
+
+# ==============================================================================
 # Öğrenme Oranı Zamanlayıcısı (Warmup + Cosine Annealing)
 # ==============================================================================
 
@@ -229,16 +282,18 @@ def build_lr_scheduler(
     total_epochs: int,
     steps_per_epoch: int,
     last_step: int = -1,
+    eta_min_ratio: float = 1e-6 / 3e-4,
 ) -> torch.optim.lr_scheduler.LambdaLR:
     """Adım bazlı doğrusal ısınma + kosinüs azalma öğrenme oranı zamanlayıcısı."""
     warmup_steps = max(1, warmup_epochs * steps_per_epoch)
     total_steps = max(warmup_steps + 1, total_epochs * steps_per_epoch)
+    eta_min_ratio = max(0.0, min(1.0, float(eta_min_ratio)))
 
     def lr_lambda(current_step: int) -> float:
         if current_step < warmup_steps:
             return float(current_step + 1) / float(warmup_steps)
-        progress = float(current_step - warmup_steps) / float(max(1, total_steps - warmup_steps))
-        return max(0.0, 0.5 * (1.0 + math.cos(math.pi * progress)))
+        progress = min(1.0, float(current_step - warmup_steps) / float(max(1, total_steps - warmup_steps)))
+        return eta_min_ratio + (1.0 - eta_min_ratio) * 0.5 * (1.0 + math.cos(math.pi * progress))
 
     return torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda, last_epoch=last_step)
 
@@ -255,12 +310,16 @@ def create_model_and_loss(
     device: torch.device = torch.device("cpu"),
     use_pretrained_backbone: bool = True,
     label_smoothing: float = 0.05,
+    drop_path_rate: float = 0.1,
+    dropout: float = 0.2,
 ) -> Tuple[nn.Module, nn.Module]:
     """Model ve kayıp fonksiyonunu parametrelere göre örneklendirir."""
     if model_name.lower() == "phdnet":
         model = PHDNet(
             ablation_mode=ablation_mode,
             use_pretrained_backbone=use_pretrained_backbone,
+            drop_path_rate=drop_path_rate,
+            dropout=dropout,
         ).to(device)
         actual_ccm = 0.0 if ablation_mode == "no_ccm" else lambda_ccm
         criterion = PHDNetMultiTaskLoss(
@@ -293,6 +352,7 @@ def train_one_epoch(
     use_amp: bool,
     amp_dtype: torch.dtype,
     max_grad_norm: float = 2.0,
+    ema: Optional[ModelEMA] = None,
 ) -> Dict[str, float]:
     """Bir tam eğitim epoch'u çalıştırır."""
     model.train()
@@ -336,6 +396,9 @@ def train_one_epoch(
             torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=max_grad_norm)
             optimizer.step()
 
+        if ema is not None:
+            ema.update(model)
+
         if scheduler is not None:
             scheduler.step()
 
@@ -366,28 +429,34 @@ def train_one_epoch(
 
 @torch.no_grad()
 def evaluate_validation(
-    model: nn.Module,
+    eval_model: nn.Module,
     criterion: nn.Module,
     dataloader: DataLoader,
     device: torch.device,
     is_phdnet: bool,
     use_amp: bool,
     amp_dtype: torch.dtype,
-) -> Tuple[Dict[str, float], Dict[str, float], float]:
+) -> Tuple[Dict[str, float], Dict[str, float], Dict[str, float]]:
     """Doğrulama kümesi üzerinde kare ve video düzeyinde metrikleri hesaplar.
 
     Kayıp Ölçeği Eşitlemesi:
-      `model(rgb, compute_mask=True)` ve `criterion(outputs, labels, mask_targets=mask, has_mask=has_mask)`
+      `eval_model(rgb, compute_mask=True)` ve `criterion(outputs, labels, mask_targets=mask, has_mask=has_mask)`
       ile `val_loss` tam olarak `train_loss` ile aynı ölçek ve bileşenlerle hesaplanır.
     Sıkıştırma Ayrıştırması:
       `video_id` ile `compression` bilgisi birleştirilerek (`f"{vid}_{comp}"`) c23 ve c40
       videolarının metriklerinin birbirine karışması önlenir.
     """
-    model.eval()
+    eval_model.eval()
     all_probs: List[float] = []
     all_labels: List[int] = []
     all_video_ids: List[str] = []
     running_loss = 0.0
+    running_bce = 0.0
+    running_ccm = 0.0
+    running_dice = 0.0
+    pixel_dice_sum = 0.0
+    pixel_iou_sum = 0.0
+    pixel_mask_count = 0
     total_steps = 0
 
     for batch in dataloader:
@@ -400,13 +469,34 @@ def evaluate_validation(
 
         with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=use_amp):
             if is_phdnet:
-                outputs = model(rgb, compute_mask=True)
+                outputs = eval_model(rgb, compute_mask=True)
                 loss_dict = criterion(outputs, labels, mask_targets=mask, has_mask=has_mask)
                 loss = loss_dict["total_loss"]
+                bce_val = float(loss_dict["bce_loss"])
+                ccm_val = float(loss_dict["ccm_loss"])
+                dice_val = float(loss_dict["dice_loss"] or 0.0)
                 logits = outputs["logits"]
+                mask_logits = outputs.get("mask_logits")
+                if mask_logits is not None:
+                    has_mask_bool = has_mask.bool().view(-1)
+                    pos_mask = has_mask_bool & (mask.flatten(1).sum(dim=1) > 0)
+                    if pos_mask.any():
+                        preds = (torch.sigmoid(mask_logits[pos_mask].float()) >= 0.5).float().flatten(1)
+                        targets = (mask[pos_mask].float() >= 0.5).float().flatten(1)
+                        inter = (preds * targets).sum(dim=1)
+                        union = (preds + targets - preds * targets).sum(dim=1)
+                        denom_dice = preds.sum(dim=1) + targets.sum(dim=1)
+                        batch_dice = (2.0 * inter + 1e-6) / (denom_dice + 1e-6)
+                        batch_iou = (inter + 1e-6) / (union + 1e-6)
+                        pixel_dice_sum += float(batch_dice.sum().item())
+                        pixel_iou_sum += float(batch_iou.sum().item())
+                        pixel_mask_count += int(pos_mask.sum().item())
             else:
-                logits = model(rgb)
+                logits = eval_model(rgb)
                 loss = criterion(logits, labels.float().view(-1, 1))
+                bce_val = float(loss.detach().item())
+                ccm_val = 0.0
+                dice_val = 0.0
 
         probs = torch.sigmoid(logits.float()).view(-1).cpu().numpy()
         lbls = labels.view(-1).cpu().numpy()
@@ -421,13 +511,24 @@ def evaluate_validation(
         all_video_ids.extend(grouped_ids)
 
         running_loss += float(loss.detach().item())
+        running_bce += bce_val
+        running_ccm += ccm_val
+        running_dice += dice_val
         total_steps += 1
 
-    mean_loss = round(running_loss / max(1, total_steps), 4)
+    steps = max(1, total_steps)
+    val_stats = {
+        "val_loss": round(running_loss / steps, 4),
+        "val_bce": round(running_bce / steps, 4),
+        "val_ccm": round(running_ccm / steps, 4),
+        "val_dice": round(running_dice / steps, 4),
+        "val_pixel_dice": round(pixel_dice_sum / pixel_mask_count, 4) if pixel_mask_count > 0 else 0.0,
+        "val_pixel_iou": round(pixel_iou_sum / pixel_mask_count, 4) if pixel_mask_count > 0 else 0.0,
+    }
     frame_metrics = compute_classification_metrics(np.array(all_labels), np.array(all_probs))
     video_metrics = aggregate_video_metrics(all_video_ids, all_labels, all_probs)
 
-    return frame_metrics, video_metrics, mean_loss
+    return frame_metrics, video_metrics, val_stats
 
 
 # ==============================================================================
@@ -564,40 +665,74 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
         lambda_ccm=args.lambda_ccm,
         device=device,
         use_pretrained_backbone=not getattr(args, "scratch_backbone", False),
-        label_smoothing=0.05,
+        label_smoothing=args.label_smoothing,
+        drop_path_rate=args.drop_path_rate,
+        dropout=args.dropout,
     )
 
-    # 6. Optimizer (Diferansiyel Öğrenme Oranı) ve Scheduler
+    def is_no_decay(param_name: str, param: torch.Tensor) -> bool:
+        lname = param_name.lower()
+        return (
+            param.ndim <= 1
+            or param_name.endswith(".bias")
+            or any(tok in lname for tok in ("bn", "norm", "alpha", "freq_gate_logits", "band_scales"))
+        )
+
+    # 6. Optimizer (Diferansiyel Öğrenme Oranı & 4-Grup Weight Decay Ayrımı) ve EMA
     if is_phdnet:
-        backbone_params = []
-        other_params = []
+        backbone_decay: List[torch.Tensor] = []
+        backbone_no_decay: List[torch.Tensor] = []
+        other_decay: List[torch.Tensor] = []
+        other_no_decay: List[torch.Tensor] = []
+
         for name, param in model.named_parameters():
             if not param.requires_grad:
                 continue
+            no_decay = is_no_decay(name, param)
             if "spatial_backbone" in name:
-                backbone_params.append(param)
+                (backbone_no_decay if no_decay else backbone_decay).append(param)
             else:
-                other_params.append(param)
+                (other_no_decay if no_decay else other_decay).append(param)
 
-        param_groups = [
-            {"params": backbone_params, "lr": 0.25 * args.lr, "name": "spatial_backbone"},
-            {"params": other_params, "lr": 1.0 * args.lr, "name": "other_params"},
+        backbone_lr = args.backbone_lr_mult * args.lr
+        candidate_groups = [
+            {"params": backbone_decay, "lr": backbone_lr, "weight_decay": args.weight_decay, "name": "backbone_decay"},
+            {"params": backbone_no_decay, "lr": backbone_lr, "weight_decay": 0.0, "name": "backbone_no_decay"},
+            {"params": other_decay, "lr": args.lr, "weight_decay": args.weight_decay, "name": "other_decay"},
+            {"params": other_no_decay, "lr": args.lr, "weight_decay": 0.0, "name": "other_no_decay"},
         ]
+        param_groups = [g for g in candidate_groups if len(g["params"]) > 0]
         logger.info(
-            "Diferansiyel Öğrenme Oranı: spatial_backbone (lr=%.2e, %d param), diğer katmanlar (lr=%.2e, %d param)",
-            0.25 * args.lr, sum(p.numel() for p in backbone_params),
-            1.0 * args.lr, sum(p.numel() for p in other_params),
+            "Diferansiyel LR & Weight Decay Ayrımı | "
+            "backbone_decay=%d, backbone_no_decay=%d (lr=%.2e) | "
+            "other_decay=%d, other_no_decay=%d (lr=%.2e)",
+            sum(p.numel() for p in backbone_decay),
+            sum(p.numel() for p in backbone_no_decay),
+            backbone_lr,
+            sum(p.numel() for p in other_decay),
+            sum(p.numel() for p in other_no_decay),
+            args.lr,
         )
-        optimizer = torch.optim.AdamW(
-            param_groups,
-            weight_decay=args.weight_decay,
-        )
+        optimizer = torch.optim.AdamW(param_groups)
     else:
-        optimizer = torch.optim.AdamW(
-            model.parameters(),
-            lr=args.lr,
-            weight_decay=args.weight_decay,
-        )
+        decay_params: List[torch.Tensor] = []
+        no_decay_params: List[torch.Tensor] = []
+        for name, param in model.named_parameters():
+            if not param.requires_grad:
+                continue
+            (no_decay_params if is_no_decay(name, param) else decay_params).append(param)
+        candidate_groups = [
+            {"params": decay_params, "lr": args.lr, "weight_decay": args.weight_decay, "name": "other_decay"},
+            {"params": no_decay_params, "lr": args.lr, "weight_decay": 0.0, "name": "other_no_decay"},
+        ]
+        param_groups = [g for g in candidate_groups if len(g["params"]) > 0]
+        optimizer = torch.optim.AdamW(param_groups)
+
+    ema: Optional[ModelEMA] = None if args.no_ema else ModelEMA(model, decay=args.ema_decay)
+    if ema is not None:
+        logger.info("ModelEMA etkinleştirildi (decay=%.4f).", args.ema_decay)
+    else:
+        logger.info("ModelEMA devre dışı (--no_ema).")
 
     best_ckpt_path = ckpt_dir / f"best_{args.model}_{args.ablation}.pt"
     latest_ckpt_path = ckpt_dir / f"latest_{args.model}_{args.ablation}.pt"
@@ -626,7 +761,31 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
     if resume_target is not None and resume_target.is_file():
         logger.info("Kontrol noktası yükleniyor (resume): %s", resume_target)
         ckpt_data = torch.load(resume_target, map_location=device)
-        model.load_state_dict(ckpt_data["model_state_dict"])
+        incompatible = model.load_state_dict(ckpt_data["model_state_dict"], strict=False)
+        legacy_stages3 = [
+            k for k in incompatible.unexpected_keys
+            if k.startswith("spatial_backbone.stages_3.")
+        ]
+        unexpected_non_legacy = [
+            k for k in incompatible.unexpected_keys
+            if not k.startswith("spatial_backbone.stages_3.")
+        ]
+        if legacy_stages3:
+            logger.info("Eski checkpoint'ten %d adet `spatial_backbone.stages_3.*` anahtarı yoksayıldı.", len(legacy_stages3))
+        if incompatible.missing_keys or unexpected_non_legacy:
+            logger.warning(
+                "Checkpoint yükleme uyumsuzluğu | missing=%s | unexpected=%s",
+                incompatible.missing_keys, unexpected_non_legacy,
+            )
+
+        if ema is not None:
+            if "ema_state_dict" in ckpt_data and ckpt_data["ema_state_dict"] is not None:
+                ema.load_state_dict(ckpt_data["ema_state_dict"])
+                logger.info("EMA durumu kontrol noktasından yüklendi (updates=%d).", ema.updates)
+            else:
+                ema = ModelEMA(model, decay=args.ema_decay)
+                logger.info("Checkpoint'te EMA bulunamadı; yüklenen model ağırlıklarından yeni EMA başlatıldı.")
+
         if "optimizer_state_dict" in ckpt_data and optimizer is not None:
             try:
                 optimizer.load_state_dict(ckpt_data["optimizer_state_dict"])
@@ -635,7 +794,9 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
 
         start_epoch = ckpt_data.get("epoch", 0) + 1
         best_vid_auc = float(ckpt_data.get("best_video_auc", -1.0))
-        logger.info("--> Kaldığı yer: Epoch %d | Önceki En İyi Video-AUC: %.4f", start_epoch, best_vid_auc)
+        patience_counter = int(ckpt_data.get("patience_counter", 0))
+        logger.info("--> Kaldığı yer: Epoch %d | Önceki En İyi Video-AUC: %.4f | Sabır: %d",
+                    start_epoch, best_vid_auc, patience_counter)
 
         if history_path.is_file():
             try:
@@ -650,12 +811,14 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
 
     steps_per_epoch = max(1, len(train_loader))
     start_step = (start_epoch - 1) * steps_per_epoch
+    eta_min_ratio = max(0.0, min(1.0, args.eta_min / max(args.lr, 1e-12)))
     scheduler = build_lr_scheduler(
         optimizer=optimizer,
         warmup_epochs=min(2, epochs),
         total_epochs=epochs,
         steps_per_epoch=steps_per_epoch,
         last_step=start_step - 1 if start_step > 0 else -1,
+        eta_min_ratio=eta_min_ratio,
     )
 
     # 7. Eğitim Döngüsü
@@ -677,13 +840,15 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
             is_phdnet=is_phdnet,
             use_amp=use_amp,
             amp_dtype=amp_dtype,
+            ema=ema,
         )
 
         if device.type == "cuda":
             torch.cuda.empty_cache()
 
-        val_frame, val_video, val_loss = evaluate_validation(
-            model=model,
+        eval_model = ema.ema if ema is not None else model
+        val_frame, val_video, val_stats = evaluate_validation(
+            eval_model=eval_model,
             criterion=criterion,
             dataloader=val_loader,
             device=device,
@@ -703,11 +868,14 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
         opt_acc = val_video.get("opt_accuracy", val_video["accuracy"])
 
         logger.info(
-            "Epoch [%d/%d] (%.1fs) | Kayıp: Train=%.4f (BCE=%.4f, CCM=%.4f, Dice=%.4f), Val=%.4f | "
+            "Epoch [%d/%d] (%.1fs) | Train=%.4f (BCE=%.4f, CCM=%.4f, Dice=%.4f) | "
+            "Val=%.4f (BCE=%.4f, CCM=%.4f, Dice=%.4f | PixDice=%.4f, PixIoU=%.4f) | "
             "Kare AUC=%.4f | Video AUC=%.4f, EER=%.4f | "
             "F1(0.5)=%.4f | Opt-F1(τ=%.2f)=%.4f, Opt-Acc=%.4f | LR=%.2e",
             epoch, epochs, dt,
-            train_res["loss"], train_res["bce"], train_res["ccm"], train_res["dice"], val_loss,
+            train_res["loss"], train_res["bce"], train_res["ccm"], train_res["dice"],
+            val_stats["val_loss"], val_stats["val_bce"], val_stats["val_ccm"], val_stats["val_dice"],
+            val_stats["val_pixel_dice"], val_stats["val_pixel_iou"],
             val_frame["auc"],
             val_video["auc"], val_video["eer"],
             val_video["f1"], opt_th, opt_f1, opt_acc,
@@ -720,7 +888,12 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
             "train_bce": train_res["bce"],
             "train_ccm": train_res["ccm"],
             "train_dice": train_res["dice"],
-            "val_loss": val_loss,
+            "val_loss": val_stats["val_loss"],
+            "val_bce": val_stats["val_bce"],
+            "val_ccm": val_stats["val_ccm"],
+            "val_dice": val_stats["val_dice"],
+            "val_pixel_dice": val_stats["val_pixel_dice"],
+            "val_pixel_iou": val_stats["val_pixel_iou"],
             "frame_metrics": val_frame,
             "video_metrics": val_video,
             "lr": current_lr,
@@ -728,29 +901,18 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
         }
         history.append(epoch_record)
 
-        # En son kontrol noktası (latest checkpoint) kaydı
-        torch.save({
-            "epoch": epoch,
-            "model_name": args.model,
-            "ablation_mode": args.ablation,
-            "model_state_dict": model.state_dict(),
-            "optimizer_state_dict": optimizer.state_dict(),
-            "best_video_auc": best_vid_auc,
-            "frame_metrics": val_frame,
-            "video_metrics": val_video,
-            "args": vars(args),
-        }, latest_ckpt_path)
-
-        # En iyi kontrol noktası kaydı (Video-AUC bazlı) ve Erken Durdurma
+        # En iyi kontrol noktası kaydı (EMA Video-AUC bazlı)
         vid_auc = val_video["auc"]
+        early_stop_triggered = False
         if vid_auc > best_vid_auc:
             best_vid_auc = vid_auc
             patience_counter = 0
+            best_model_state = ema.ema.state_dict() if ema is not None else model.state_dict()
             torch.save({
                 "epoch": epoch,
                 "model_name": args.model,
                 "ablation_mode": args.ablation,
-                "model_state_dict": model.state_dict(),
+                "model_state_dict": best_model_state,
                 "optimizer_state_dict": optimizer.state_dict(),
                 "best_video_auc": best_vid_auc,
                 "frame_metrics": val_frame,
@@ -762,17 +924,30 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
             patience_counter += 1
             if args.early_stop_patience > 0:
                 logger.info(
-                    "  --> Video-AUC gelişmedi (sabır: %d/%d, en iyi: %.4f).",
-                    patience_counter, args.early_stop_patience, best_vid_auc
+                    "  --> Video-AUC gelişmedi (sabır: %d/%d, en iyi: %.4f, min_epochs: %d).",
+                    patience_counter, args.early_stop_patience, best_vid_auc, args.min_epochs
                 )
-                if patience_counter >= args.early_stop_patience:
-                    logger.info(
-                        "Erken durdurma (Early Stopping) tetiklendi: Video-AUC %d epoch boyunca gelişmedi.",
-                        patience_counter
-                    )
-                    break
+                if epoch >= args.min_epochs and patience_counter >= args.early_stop_patience:
+                    early_stop_triggered = True
 
-        # Geçmiş JSON kaydı
+        # En son kontrol noktası (latest checkpoint) kaydı
+        latest_payload: Dict[str, Any] = {
+            "epoch": epoch,
+            "model_name": args.model,
+            "ablation_mode": args.ablation,
+            "model_state_dict": model.state_dict(),
+            "optimizer_state_dict": optimizer.state_dict(),
+            "patience_counter": patience_counter,
+            "best_video_auc": best_vid_auc,
+            "frame_metrics": val_frame,
+            "video_metrics": val_video,
+            "args": vars(args),
+        }
+        if ema is not None:
+            latest_payload["ema_state_dict"] = ema.state_dict()
+        torch.save(latest_payload, latest_ckpt_path)
+
+        # Geçmiş JSON kaydı (erken durdurma break öncesinde yazılır, son epoch asla kaybolmaz)
         with open(history_path, "w", encoding="utf-8") as f:
             json.dump({
                 "model": args.model,
@@ -780,6 +955,13 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
                 "best_video_auc": best_vid_auc,
                 "history": history,
             }, f, indent=2)
+
+        if early_stop_triggered:
+            logger.info(
+                "Erken durdurma (Early Stopping) tetiklendi: Video-AUC %d epoch boyunca gelişmedi.",
+                patience_counter
+            )
+            break
 
         # Süre / Saat Sınırı Kontrolü (Graceful Stop)
         should_stop = False
@@ -842,13 +1024,29 @@ def parse_args(raw_args: Optional[List[str]] = None) -> argparse.Namespace:
                         help="Mini-batch boyutu")
     parser.add_argument("--lr", type=float, default=3e-4,
                         help="Başlangıç öğrenme oranı (AdamW)")
+    parser.add_argument("--backbone_lr_mult", type=float, default=0.25,
+                        help="Pretrained uzamsal omurga için LR çarpanı")
+    parser.add_argument("--eta_min", type=float, default=1e-6,
+                        help="Kosinüs azalma için minimum öğrenme oranı")
     parser.add_argument("--weight_decay", type=float, default=1e-2,
                         help="Ağırlık azalma katsayısı")
+    parser.add_argument("--drop_path_rate", type=float, default=0.1,
+                        help="EdgeNeXt omurgası için DropPath oranı")
+    parser.add_argument("--dropout", type=float, default=0.2,
+                        help="Sınıflandırıcı başlık dropout oranı")
+    parser.add_argument("--label_smoothing", type=float, default=0.05,
+                        help="BCE sınıflandırma kaybı için label smoothing")
+    parser.add_argument("--ema_decay", type=float, default=0.999,
+                        help="ModelEMA azalma katsayısı")
+    parser.add_argument("--no_ema", action="store_true", default=False,
+                        help="ModelEMA kullanımını kapat")
     parser.add_argument("--lambda_dice", type=float, default=1.0,
                         help="Dice lokalizasyon kaybı ağırlığı")
     parser.add_argument("--lambda_ccm", type=float, default=0.5,
                         help="Kontrastif kayıp (L_CCM) ağırlığı")
-    parser.add_argument("--early_stop_patience", type=int, default=5,
+    parser.add_argument("--min_epochs", type=int, default=12,
+                        help="Erken durdurmanın devreye girebileceği minimum epoch sayısı")
+    parser.add_argument("--early_stop_patience", type=int, default=8,
                         help="Video-AUC skoruna dayalı erken durdurma sabrı (epoch sayısı)")
     parser.add_argument("--num_workers", type=int, default=4,
                         help="DataLoader çalışan iş parçacığı sayısı")

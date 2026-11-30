@@ -354,7 +354,7 @@ class DeepfakeFaceDataset(Dataset):
         manipulations: Optional[Sequence[str]] = None,
         is_train: bool = False,
         target_size: int = 224,
-        jpeg_sim_prob: float = 0.30,
+        jpeg_sim_prob: float = 0.45,
         sbi_prob: float = 0.35,
     ) -> None:
         super().__init__()
@@ -657,7 +657,7 @@ class DeepfakeFaceDataset(Dataset):
 
         # 6. Bellek-İçi Rastgele JPEG Sıkıştırma Simülasyonu (prob=jpeg_sim_prob)
         if random.random() < self.jpeg_sim_prob:
-            quality = random.randint(50, 95)
+            quality = random.randint(35, 95)
             # OpenCV BGR sırasıyla kodlar
             bgr = cv2.cvtColor(rgb_np, cv2.COLOR_RGB2BGR)
             success, encoded = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
@@ -672,13 +672,17 @@ class DeepfakeFaceDataset(Dataset):
             patch_w = random.randint(max(8, int(0.08 * w)), max(16, int(0.22 * w)))
             py = random.randint(0, h - patch_h)
             px = random.randint(0, w - patch_w)
-            noise_patch = np.random.randint(0, 256, (patch_h, patch_w, 3), dtype=np.uint8)
-            rgb_np[py : py + patch_h, px : px + patch_w] = noise_patch
+            mean_color = rgb_np.mean(axis=(0, 1)).astype(np.uint8)
+            rgb_np[py : py + patch_h, px : px + patch_w] = mean_color
             mask_np[py : py + patch_h, px : px + patch_w] = 0
 
         return rgb_np, mask_np
 
-    def __getitem__(self, idx: int) -> Dict[str, Any]:
+    def __getitem__(self, idx: Union[int, Tuple[int, bool]]) -> Dict[str, Any]:
+        if isinstance(idx, tuple):
+            idx, force_sbi = idx
+        else:
+            force_sbi = None
         item = self.samples[idx]
         rgb_path = item.get("rgb_path")
         label = int(item.get("label", 0))
@@ -728,7 +732,8 @@ class DeepfakeFaceDataset(Dataset):
                 has_mask = False
 
         # 3. SBI (Self-Blended Images) sahte üretimi (Eğitim kipi ve gerçek örnekler için)
-        if self.is_train and label == 0 and random.random() < self.sbi_prob:
+        do_sbi = force_sbi if (force_sbi is not None) else (random.random() < self.sbi_prob)
+        if self.is_train and label == 0 and do_sbi:
             rgb_np, mask_np = self._generate_sbi(rgb_np)
             label = 1
             manip = "SBI"
@@ -783,6 +788,11 @@ class BalancedBatchSampler(Sampler):
         self.drop_last = drop_last
         self.seed = seed
         self.half_b = batch_size // 2
+        self.use_det_sbi = (
+            (batch_size % 4 == 0)
+            and getattr(dataset, "is_train", False)
+            and hasattr(dataset, "_generate_sbi")
+        )
 
         # Örnek indekslerini ayrıştır (Disk I/O yapmadan, doğrudan bellekteki metadata üzerinden hızlı okuma)
         self.real_indices: List[int] = []
@@ -821,7 +831,7 @@ class BalancedBatchSampler(Sampler):
         batches = max_samples // self.half_b
         return max(1, batches)
 
-    def __iter__(self) -> Iterator[List[int]]:
+    def __iter__(self) -> Iterator[Union[List[int], List[Tuple[int, bool]]]]:
         num_batches = len(self)
         real_pool = list(self.real_indices)
         self.rng.shuffle(real_pool)
@@ -833,33 +843,69 @@ class BalancedBatchSampler(Sampler):
             self.rng.shuffle(fake_pools[k])
         fake_ptrs = {k: 0 for k in fake_pools}
         group_keys = sorted(fake_pools.keys())
+        quarter_b = self.batch_size // 4
 
         for _ in range(num_batches):
-            batch: List[int] = []
+            if self.use_det_sbi:
+                batch_det: List[Tuple[int, bool]] = []
 
-            # 1. Gerçek örnekler (half_b adet)
-            for _ in range(self.half_b):
-                if real_ptr >= len(real_pool):
-                    self.rng.shuffle(real_pool)
-                    real_ptr = 0
-                batch.append(real_pool[real_ptr])
-                real_ptr += 1
+                # 1. Gerçek örnekler (half_b adet)
+                for _ in range(self.half_b):
+                    if real_ptr >= len(real_pool):
+                        self.rng.shuffle(real_pool)
+                        real_ptr = 0
+                    batch_det.append((real_pool[real_ptr], False))
+                    real_ptr += 1
 
-            # 2. Sahte örnekler (half_b adet, manipülasyonlar arasında dengeli)
-            k_idx = 0
-            for _ in range(self.half_b):
-                grp = group_keys[k_idx % len(group_keys)]
-                pool = fake_pools[grp]
-                if fake_ptrs[grp] >= len(pool):
-                    self.rng.shuffle(pool)
-                    fake_ptrs[grp] = 0
-                batch.append(pool[fake_ptrs[grp]])
-                fake_ptrs[grp] += 1
-                k_idx += 1
+                # 2. SBI örnekleri (quarter_b adet, real_pool üzerinden)
+                for _ in range(quarter_b):
+                    if real_ptr >= len(real_pool):
+                        self.rng.shuffle(real_pool)
+                        real_ptr = 0
+                    batch_det.append((real_pool[real_ptr], True))
+                    real_ptr += 1
 
-            # Mini-batch içindeki sıralamayı rastgele karıştır
-            self.rng.shuffle(batch)
-            yield batch
+                # 3. Veri seti sahte örnekleri (quarter_b adet, manipülasyonlar arasında dengeli)
+                k_idx = 0
+                for _ in range(quarter_b):
+                    grp = group_keys[k_idx % len(group_keys)]
+                    pool = fake_pools[grp]
+                    if fake_ptrs[grp] >= len(pool):
+                        self.rng.shuffle(pool)
+                        fake_ptrs[grp] = 0
+                    batch_det.append((pool[fake_ptrs[grp]], False))
+                    fake_ptrs[grp] += 1
+                    k_idx += 1
+
+                # Mini-batch içindeki sıralamayı rastgele karıştır
+                self.rng.shuffle(batch_det)
+                yield batch_det
+            else:
+                batch: List[int] = []
+
+                # 1. Gerçek örnekler (half_b adet)
+                for _ in range(self.half_b):
+                    if real_ptr >= len(real_pool):
+                        self.rng.shuffle(real_pool)
+                        real_ptr = 0
+                    batch.append(real_pool[real_ptr])
+                    real_ptr += 1
+
+                # 2. Sahte örnekler (half_b adet, manipülasyonlar arasında dengeli)
+                k_idx = 0
+                for _ in range(self.half_b):
+                    grp = group_keys[k_idx % len(group_keys)]
+                    pool = fake_pools[grp]
+                    if fake_ptrs[grp] >= len(pool):
+                        self.rng.shuffle(pool)
+                        fake_ptrs[grp] = 0
+                    batch.append(pool[fake_ptrs[grp]])
+                    fake_ptrs[grp] += 1
+                    k_idx += 1
+
+                # Mini-batch içindeki sıralamayı rastgele karıştır
+                self.rng.shuffle(batch)
+                yield batch
 
 
 # ==============================================================================
@@ -935,7 +981,9 @@ class SyntheticSmokeDataset(Dataset):
     def __len__(self) -> int:
         return len(self.items)
 
-    def __getitem__(self, idx: int) -> Dict[str, Any]:
+    def __getitem__(self, idx: Union[int, Tuple[int, bool]]) -> Dict[str, Any]:
+        if isinstance(idx, tuple):
+            idx = idx[0]
         item = self.items[idx]
         rgb_tensor = torch.from_numpy(item["rgb_np"]).permute(2, 0, 1).float().div(255.0)
         mask_tensor = torch.from_numpy(item["mask_np"]).unsqueeze(0).float().div(255.0)

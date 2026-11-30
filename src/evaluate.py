@@ -23,6 +23,7 @@ Tüm sonuçlar konsola özetlenir ve `outputs/logs/evaluation_report.json` dosya
 from __future__ import annotations
 
 import argparse
+import inspect
 import json
 import logging
 import math
@@ -560,9 +561,13 @@ def run_full_evaluation(args: argparse.Namespace) -> Dict[str, Any]:
     if args.checkpoint and Path(args.checkpoint).is_file():
         logger.info("Kontrol noktası yükleniyor: %s", args.checkpoint)
         ckpt_data = torch.load(args.checkpoint, map_location=device)
+        ckpt_args: Dict[str, Any] = {}
         if isinstance(ckpt_data, dict):
             model_name = ckpt_data.get("model_name", model_name)
             ablation_mode = ckpt_data.get("ablation_mode", ablation_mode)
+            raw_args = ckpt_data.get("args", {})
+            if isinstance(raw_args, dict):
+                ckpt_args = raw_args
             state_dict = ckpt_data.get("model_state_dict", ckpt_data)
             checkpoint_info = {
                 "checkpoint_path": str(args.checkpoint),
@@ -572,8 +577,33 @@ def run_full_evaluation(args: argparse.Namespace) -> Dict[str, Any]:
         else:
             state_dict = ckpt_data
 
-        model, _ = create_model_and_loss(model_name=model_name, ablation_mode=ablation_mode, device=device)
-        model.load_state_dict(state_dict, strict=False)
+        model_kwargs: Dict[str, Any] = {
+            "model_name": model_name,
+            "ablation_mode": ablation_mode,
+            "device": device,
+        }
+        sig_params = inspect.signature(create_model_and_loss).parameters
+        for param_name in ("drop_path_rate", "dropout"):
+            if param_name in ckpt_args and param_name in sig_params:
+                model_kwargs[param_name] = ckpt_args[param_name]
+
+        model, _ = create_model_and_loss(**model_kwargs)
+        incompatible = model.load_state_dict(state_dict, strict=False)
+        unexpected = list(incompatible.unexpected_keys)
+        missing = list(incompatible.missing_keys)
+        legacy_stages3 = [k for k in unexpected if k.startswith("spatial_backbone.stages_3.")]
+        other_unexpected = [k for k in unexpected if not k.startswith("spatial_backbone.stages_3.")]
+        if legacy_stages3:
+            logger.info(
+                "Eski checkpoint'teki kullanılmayan %d adet spatial_backbone.stages_3.* anahtarı yoksayıldı.",
+                len(legacy_stages3),
+            )
+        if missing or other_unexpected:
+            logger.warning(
+                "Checkpoint yüklenirken anahtar uyumsuzluğu — missing_keys=%s, unexpected_keys=%s",
+                missing,
+                other_unexpected,
+            )
     else:
         logger.info("Kontrol noktası verilmedi veya bulunamadı, model rastgele ağırlıklarla başlatılıyor (smoke_test=%s)", args.smoke_test)
         model, _ = create_model_and_loss(model_name=model_name, ablation_mode=ablation_mode, device=device)
