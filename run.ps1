@@ -79,9 +79,10 @@ $PodmanArgs += @('--env', "PHD_NET_DATASETS=$DatasetsContainer")
 
 $CelebdfHost = $null
 if ($env:PHD_NET_CELEBDF) {
+    if (-not (Test-Path -LiteralPath $env:PHD_NET_CELEBDF -PathType Container)) {
+        throw "PHD_NET_CELEBDF dizini bulunamadı: $($env:PHD_NET_CELEBDF)"
+    }
     $CelebdfHost = $env:PHD_NET_CELEBDF
-} elseif (-not (Test-Path -LiteralPath (Join-Path $DatasetsHost 'celebdf_v2\Celeb-real') -PathType Container) -and (Test-Path -LiteralPath 'D:\celeb-df_v2\Celeb-real' -PathType Container)) {
-    $CelebdfHost = 'D:\celeb-df_v2'
 }
 
 if ($CelebdfHost -and (Test-Path -LiteralPath $CelebdfHost -PathType Container)) {

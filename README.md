@@ -1,41 +1,29 @@
 # PHD-Net (Phase-Harmonic Discrepancy Network)
 
-PHD-Net, video yüz manipülasyonu tespiti için faz uyumu (Phase Congruency) ve harmonik frekans özelliklerini inceleyen derin öğrenme araştırma prototipidir. Depo; yüz tespiti ve hizalama, kuaterniyon faz uyumu, öğrenilebilir frekans kapılama mekanizması, PHD-Net iki dallı mimarisi, Meso-4 kıyaslama modeli ve sıkıştırma dayanıklılığı deneylerini içerir.
+PHD-Net, video yüz manipülasyonu (*deepfake*) tespiti ve piksel düzeyinde adli manipülasyon yerelleştirmesi için **Kuaterniyon Faz Uyumu (QPC)**, **Öğrenilebilir Harmonik Frekans Kapısı (LFG)** ve **EdgeNeXt** uzamsal omurgasını birleştiren hafif bir derin öğrenme çerçevesidir.
 
-Proje, Linux ve Windows üzerinde aynı Podman konteyner imajıyla çalışacak şekilde platformlar arası mimaride tasarlanmıştır.
+Depoda model mimarisi, uçtan uca veri hazırlama, Self-Blended Images (SBI) sentetik manipülasyon üretimi, iki aşamalı eğitim/değerlendirme akışları, açıklanabilirlik (XAI) tanılama araçları ve hazır ağırlık dosyası ([`weights/phdnet.pt`](weights/phdnet.pt)) yer alır.
 
 ---
 
 ## Mimari Genel Bakış
 
-PHD-Net, iki tamamlayıcı bilgi akışını birleştiren hafif (*lightweight*) bir mimariye sahiptir:
+PHD-Net, uzamsal doku ile frekans ve faz tutarsızlıklarını birlikte işleyen çok görevli bir yapıya sahiptir:
 
-1. **Uzamsal-Faz Kolu (Spatial-Phase Branch):**
-   - RGB yüz kırpmaları üzerinden çok ölçekli Log-Gabor kuadratür filtre bankası ile **Kuaterniyon Faz Uyumu (QPC)** haritaları üretilir.
-   - Akromatik eksen ve krominans alt-uzayları analiz edilerek **Kromatik Faz Dispersiyonu ($\Delta\Phi_{\text{chrom}}$)** hesaplanır.
-   - `PhaseAttentionGate` katmanı, uzamsal özellikleri faz uyumu haritaları ile dinamik olarak modüle eder.
-   - EdgeNeXt ve RepVGG esinli hafif çok-ölçekli derinlemesine ayrılabilir evrişim blokları ile öznitelikler çıkarılır.
+1. **Uzamsal-Faz Kolu:**
+   - RGB yüz kırpmaları (`224×224`) üzerinden çok ölçekli Log-Gabor kuadratür filtre bankasıyla **Kuaterniyon Faz Uyumu (QPC)** ve **Kromatik Faz Dispersiyonu ($\Delta\Phi_{\text{chrom}}$)** haritaları çıkarılır.
+   - `PhaseAttentionGate`, uzamsal stem özelliklerini faz uyumu haritalarıyla dinamik olarak modüle eder.
+   - Çok-ölçekli `EdgeNeXt-XS` omurgasıyla `56×56`, `28×28` ve `14×14` seviyelerinde hiyerarşik uzamsal öznitelikler üretilir.
 
-2. **Harmonik Frekans Kolu (Harmonic Branch):**
-   - 8×8 blok 2B DCT-II dönüşümü uygulanır.
-   - Düşük, orta ve yüksek frekans alt-bantları üzerinden **Harmonik Enerji Oranı (HER)** hesaplanır.
-   - `LearnableFreqGate` (LFG), frekans katsayılarını öğrenilebilir kapılar ve HER haritası ile ağırlıklandırır.
+2. **Harmonik Frekans Kolu (`LFG` + `HER`):**
+   - Görüntüye `8×8` blok 2B DCT-II dönüşümü uygulanır.
+   - Düşük, orta ve yüksek frekans alt-bantlarından tekillik-güvenli log-fark **Harmonik Enerji Oranı (HER)** çıkarılır.
+   - `LearnableFreqGate` (LFG), öğrenilebilir frekans/bant kapıları ve spektral düşürme (*FreqDrop*) ile `28×28` ve `14×14` frekans öznitelikleri üretir.
 
-3. **Dinamik Frekans-Uzamsal Kalibrasyon (DFSC):**
-   - Uzamsal ve harmonik kollar arasında çift yönlü çapraz kapılama (*cross-gating*) uygulanarak öznitelikler kalibre edilir.
-
-4. **Çok Görevli Başlıklar:**
-   - İkili sınıflandırma başlığı ($B \times 1$) ve birim hiperküre üzerinde L2-normalize kontrastif gömme ($B \times 128, \mathcal{L}_{\text{CCM}}$).
-   - Piksel düzeyinde adli lokalizasyon ısı haritası başlığı ($B \times 1 \times 224 \times 224$).
-
----
-
-## Gereksinimler
-
-- [Podman](https://podman.io/) (veya Windows için [Podman Desktop ve WSL 2](https://podman-desktop.io/docs/installation/windows-install))
-- İlk konteyner imajı kurulumu sırasında internet erişimi
-
-PyTorch ve gerekli Python kütüphaneleri `Containerfile` üzerinden otomatik olarak kurulur. Ana makinede Python bağımlılıkları kurmaya gerek yoktur.
+3. **Kalıntı DFSC Füzyonu ve Çok Görevli Başlıklar:**
+   - Sıfır-başlatmalı kalıntı **Dinamik Frekans-Uzamsal Kalibrasyon (DFSC)** modülü uzamsal ve harmonik kolları iki ölçekte kalibre eder.
+   - **Sınıflandırma & Kontrastif Başlık:** İkili sahte/gerçek sınıflandırma ($B \times 1$) ve $L_2$-normalize kontrastif gömme ($B \times 128$, $\mathcal{L}_{\text{CCM}}$).
+   - **FPN Piksel Lokalizasyon Başlığı:** QPC kenar rehberli derinlemesine ayrılabilir FPN çözücüsüyle $B \times 1 \times 224 \times 224$ adli manipülasyon ısı haritası üretir. İsteğe bağlı iki aşamalı eğitimde (**Stage 2**) omurga ve sınıflandırıcı dondurularak yalnızca konumlandırma başlığı ince ayarlanır.
 
 ---
 
@@ -48,152 +36,147 @@ git clone https://github.com/4topal/phd-net.git
 cd phd-net
 ```
 
-Konteyner imajı ilk çalıştırmada otomatik derlenir. İsteğe bağlı olarak önceden de oluşturulabilir:
+### Seçenek A — Podman Konteyneri (Önerilen)
+Önkoşul: Linux üzerinde [Podman](https://podman.io/) veya Windows üzerinde [Podman Desktop + WSL 2](https://podman-desktop.io/docs/installation/windows-install). İlk çalıştırmada konteyner imajı `Containerfile` üzerinden otomatik derlenir.
 
-```sh
-podman build -t localhost/phd-net-dev:latest -f Containerfile .
-```
-
-### Windows (PowerShell)
-
-Podman Desktop ve Podman makinesinin çalıştığını doğruladıktan sonra:
-
+**Windows (PowerShell):**
 ```powershell
-& "$PWD/run.ps1" src/phase_congruency.py
-```
-
-GPU erişimi ile çalıştırmak için:
-
-```powershell
-& "$PWD/run.ps1" -Gpu src/phasefreq_net.py
-```
-
-İmajı yeniden derlemek için:
-
-```powershell
-& "$PWD/run.ps1" -Build src/phase_congruency.py
-```
-
-PowerShell betik çalıştırma engeliyle karşılaşılırsa:
-
-```powershell
+# Oturumluk betik izni gerekirse:
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+
+# Veri seti olmadan sentetik duman testi (GPU)
+.\run.ps1 -Gpu src/evaluate.py --smoke_test --model phdnet --ablation full --checkpoint weights/phdnet.pt
+
+# Modül doğrulama testleri
+.\run.ps1 -Gpu src/learnable_freq_gate.py
+.\run.ps1 -Gpu src/phase_congruency.py
 ```
 
-### Linux (Bash)
-
+**Linux (Bash):**
 ```bash
-./run.sh src/phase_congruency.py
-```
+# GPU ile duman testi
+./run.sh --gpu src/evaluate.py --smoke_test --model phdnet --ablation full --checkpoint weights/phdnet.pt
 
-GPU erişimi ile çalıştırmak için:
-
-```bash
-./run.sh --gpu src/phasefreq_net.py
-```
-
-İmajı yeniden derlemek için:
-
-```bash
+# İmajı sıfırdan derlemek için
 ./run.sh --build src/phase_congruency.py
 ```
 
----
-
-## Modüller
-
-Projedeki her modül kendi doğrulama ve test bloğunu içerir:
-
-| Modül | İşlev |
-|---|---|
-| `src/face_extractor.py` | YuNet ONNX ile yüz tespiti ve %20 marjlı 224×224 kırpma |
-| `src/phase_congruency.py` | Monokrom ve kuaterniyon faz uyumu (QPC), `PhaseAttentionGate` |
-| `src/learnable_freq_gate.py` | 8×8 blok DCT, Harmonik Enerji Oranı (HER) ve `LearnableFreqGate` |
-| `src/phasefreq_net.py` | PHD-Net iki dallı mimarisi, DFSC füzyonu ve benchmark modülü |
-| `src/mesonet.py` | Meso-4 baseline karşılaştırma modeli ve benchmark modülü |
-| `src/frequency_extractor.py` | Klasik 2B FFT (azimutal profil) ve DCT alt-bant öznitelik çıkarımı |
-| `src/run_compression_experiments.py` | H.264 CRF sıkıştırma dayanıklılığı analizi ve görsel doğrulama paneli |
-
-### Örnek Çalıştırma Komutları
+### Seçenek B — Docker Konteyneri
+Aynı `Containerfile` doğrudan Docker ile de kullanılabilir:
 
 ```sh
-# Faz uyumu bileşenlerini doğrula
-./run.sh src/phase_congruency.py
+docker build -t phd-net-dev:latest -f Containerfile .
+docker run --rm --gpus all --shm-size 4g \
+  -v "$(pwd):/workspace" -w /workspace \
+  -e PYTHONPATH=/workspace/src:/workspace \
+  phd-net-dev:latest python3 src/evaluate.py --smoke_test --model phdnet --ablation full --checkpoint weights/phdnet.pt
+```
 
-# Öğrenilebilir frekans kapısını doğrula
-./run.sh src/learnable_freq_gate.py
+### Seçenek C — Yerel Python `venv` (Konteynersiz)
+`requirements.txt`, çalışma zamanı paketlerini içerir (`torch` / `torchvision` donanıma göre ayrı kurulur):
 
-# PHD-Net model mimarisi ve çıkarım gecikmesini ölç
-./run.sh --gpu src/phasefreq_net.py
+```sh
+python3 -m venv .venv
+# Linux/macOS: source .venv/bin/activate | Windows: .\.venv\Scripts\Activate.ps1
+pip install torch torchvision
+pip install -r requirements.txt
+# CPU-only ortamda onnxruntime-gpu yerine `pip install onnxruntime` kurabilirsiniz.
 
-# Video dizininden yüz kareleri çıkar
-./run.sh src/face_extractor.py \
-  --data_dir /datasets/celebdf/Celeb-real \
-  --output_dir data/processed_faces/celeb_real \
-  --frame_interval 30 \
-  --max_videos 5
+# Linux/macOS:
+PYTHONPATH=src python3 src/evaluate.py --smoke_test --model phdnet --ablation full --checkpoint weights/phdnet.pt
+# Windows PowerShell:
+$env:PYTHONPATH="src"; python src/evaluate.py --smoke_test --model phdnet --ablation full --checkpoint weights/phdnet.pt
 ```
 
 ---
 
-## Sıkıştırma Dayanıklılığı ve Görsel Doğrulama Deneyleri
+## Veri Seti Yapısı
 
-Sıkıştırma dayanıklılığı testleri, FaceForensics++ C23 videolarının `libx264` ile farklı CRF seviyelerinde ({0, 18, 23, 32, 40}) yeniden kodlanarak HER metriklerinin incelenmesini sağlar:
-
-```bash
-# Geçici CRF kliplerini üret
-./reencode_crf_clips.sh
-
-# Sıkıştırma dayanıklılığı ve görsel doğrulama panelini çalıştır
-./run.sh src/run_compression_experiments.py
-```
-
-Sonuçlar ve grafikler otomatik olarak `outputs/logs/` ve `outputs/figures/` dizinlerine kaydedilir.
-
----
-
-## Veri Setleri Dizin Yapısı
-
-Veri setleri depoya dahil edilmez. Varsayılan konum `datasets/` dizinidir; alternatif olarak `PHD_NET_DATASETS` ortam değişkeni kullanılabilir:
+Veri setleri depoya dahil edilmez. Varsayılan olarak proje kökündeki `datasets/` klasörü konteyner içinde `/datasets` yoluna salt-okunur (`:ro`) bağlanır. Farklı bir konum kullanmak için `PHD_NET_DATASETS` (ve Celeb-DF ayrı bir diskteyse `PHD_NET_CELEBDF`) ortam değişkenlerini ayarlayabilirsiniz:
 
 ```text
 datasets/
-├── celebdf/
-│   ├── Celeb-real/
-│   └── Celeb-synthesis/
-└── ffc32/
-    └── FaceForensics++_C23/
-        ├── original/
-        ├── Deepfakes/
-        └── Face2Face/
+├── ffpp/                         # FaceForensics++ (original, Deepfakes, Face2Face, FaceSwap, NeuralTextures, FaceShifter, DeepFakeDetection, actors)
+└── celebdf_v2/                   # Celeb-real, YouTube-real, Celeb-synthesis, List_of_testing_videos.txt
 ```
 
-Konteyner içinde yapılandırılan veri dizini `/datasets` yoluna salt-okunur (`:ro`) bağlanır.
+```powershell
+# Örnek: Windows'ta harici veri dizinleri tanımlama
+$env:PHD_NET_DATASETS="E:\datasets"
+$env:PHD_NET_CELEBDF="E:\celeb-df_v2"
+```
 
 ---
 
-## Depo Yapısı
+## Çalıştırma Rehberi
+
+### 1. Yüz Çıkarma ve Ön İşleme
+```sh
+# Video dizininden veya veri setinden hizalı 224x224 yüz kareleri ve maskeler çıkarın
+./run.sh --gpu src/face_extractor.py --dataset_mode ffpp --output_dir data/processed_faces
+```
+
+### 2. Eğitim (`train.py`)
+```sh
+# Veri seti olmadan uçtan uca sentetik duman testi
+./run.sh --gpu src/train.py --smoke_test --model phdnet --ablation full --epochs 2 --stage2_loc_epochs 1
+
+# Tam eğitim (Stage 1 + dondurulmuş omurgalı Stage 2 lokalizasyon ince ayarı)
+./run.sh --gpu src/train.py \
+  --model phdnet --ablation full \
+  --epochs 20 --min_epochs 12 --early_stop_patience 8 \
+  --stage2_loc_epochs 6
+```
+
+### 3. Değerlendirme ve XAI Analizi
+```sh
+# 3-protokollü değerlendirme (Within-Dataset, Cross-Manipulation, Cross-Dataset & hız benchmark'ı)
+./run.sh --gpu src/evaluate.py \
+  --model phdnet --ablation full \
+  --checkpoint weights/phdnet.pt \
+  --output_report outputs/logs/eval_phdnet.json \
+  --output_roc outputs/logs/roc_phdnet.npz
+
+# Açıklanabilirlik analizi (LayerCAM, PHDA uzamsal/frekans payı, DCT nedensellik ve görsel paneller)
+./run.sh --gpu src/xai_inspect.py \
+  --checkpoint weights/phdnet.pt \
+  --out_dir outputs/xai \
+  --title_prefix "PHD-Net XAI"
+```
+
+### 4. Sıkıştırma Dayanıklılığı Deneyleri
+```sh
+./reencode_crf_clips.sh
+./run.sh src/run_compression_experiments.py
+```
+
+---
+
+## Modüller ve Depo Yapısı
+
+| Modül / Dizin | Açıklama |
+|---|---|
+| `src/phasefreq_net.py` | PHD-Net iki dallı mimarisi, kalıntı DFSC, FPN lokalizasyon başlığı ve kayıp fonksiyonları |
+| `src/phase_congruency.py` | Monokrom ve kuaterniyon faz uyumu (`QPC`), `PhaseAttentionGate` |
+| `src/learnable_freq_gate.py` | `8×8` blok DCT, Harmonik Enerji Oranı (`HER`) ve `LearnableFreqGate` |
+| `src/dataset.py` | Kimlik-ayrık FF++ bölünmesi, çok-bölgeli SBI ve `BalancedBatchSampler` |
+| `src/train.py` | İki aşamalı eğitim döngüsü, `ModelEMA`, doğrulama ve erken durdurma |
+| `src/evaluate.py` | Doğrulama eşiği kalibrasyonlu 3-protokollü değerlendirme ve hız ölçümü |
+| `src/xai_inspect.py` | LayerCAM, PHDA Jacobian ayrıştırma, DCT bant nedenselliği ve Adebayo testi |
+| `src/face_extractor.py` | SCRFD / YuNet yüz tespiti, çoklu-yüz koruması ve `224×224` kırpma |
+| `src/mesonet.py` / `src/frequency_extractor.py` | Meso-4 ve klasik FFT+DCT kıyaslama modülleri |
+| `src/run_compression_experiments.py` / `src/plot_figures.py` | H.264 CRF sıkıştırma analizleri ve görselleştirme |
 
 ```text
 .
-├── Containerfile                         # Konteyner imaj tanımı (PyTorch + CUDA)
+├── Containerfile                         # PyTorch + CUDA konteyner tanımı
 ├── README.md                             # Proje dokümantasyonu
-├── requirements.txt                      # Python bağımlılıkları
-├── run.sh                                # Linux başlatıcı betik
-├── run.ps1                               # Windows PowerShell başlatıcı betik
-├── reencode_crf_clips.sh                 # CRF yeniden kodlama betiği
+├── requirements.txt                      # Çalışma zamanı Python bağımlılıkları
+├── run.ps1 / run.sh                      # Windows / Linux Podman çalıştırıcıları
+├── reencode_crf_clips.sh                 # H.264 CRF yeniden kodlama betiği
 ├── models/
 │   └── face_detection_yunet_2023mar.onnx # YuNet yüz tespit modeli
-├── src/
-│   ├── face_extractor.py                 # Yüz tespit ve kırpma hattı
-│   ├── frequency_extractor.py            # Klasik frekans öznitelik çıkarımı
-│   ├── learnable_freq_gate.py            # Blok DCT, HER ve frekans kapısı
-│   ├── mesonet.py                        # Meso-4 baseline mimarisi
-│   ├── phase_congruency.py               # Kuaterniyon faz uyumu (QPC)
-│   ├── phasefreq_net.py                  # PHD-Net ana mimarisi ve kayıplar
-│   ├── project_paths.py                  # Ortak yol yapılandırması
-│   └── run_compression_experiments.py    # Sıkıştırma ve görsel analizler
-└── outputs/
-    ├── figures/                          # Üretilen grafik ve paneller
-    └── logs/                             # Kıyaslama ve deney kayıtları
+├── weights/
+│   └── phdnet.pt                         # Hazır PHD-Net model ağırlığı
+└── src/                                  # Kaynak kodlar
 ```

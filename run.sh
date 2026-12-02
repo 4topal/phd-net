@@ -67,13 +67,11 @@ fi
 
 CELEBDF_HOST=""
 if [[ -n "${PHD_NET_CELEBDF:-}" ]]; then
-    CELEBDF_HOST="${PHD_NET_CELEBDF}"
-elif [[ ! -d "${DATASETS_HOST}/celebdf_v2/Celeb-real" ]]; then
-    if [[ -d "D:/celeb-df_v2/Celeb-real" ]]; then
-        CELEBDF_HOST="D:/celeb-df_v2"
-    elif [[ -d "/d/celeb-df_v2/Celeb-real" ]]; then
-        CELEBDF_HOST="/d/celeb-df_v2"
+    if [[ ! -d "${PHD_NET_CELEBDF}" ]]; then
+        echo "PHD_NET_CELEBDF dizini bulunamadı: ${PHD_NET_CELEBDF}" >&2
+        exit 2
     fi
+    CELEBDF_HOST="${PHD_NET_CELEBDF}"
 fi
 
 EXTRA_ENV_ARGS=()
