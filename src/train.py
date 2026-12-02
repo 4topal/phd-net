@@ -107,11 +107,24 @@ logger = logging.getLogger("phdnet.train")
 # ==============================================================================
 
 def compute_eer(y_true: np.ndarray, y_scores: np.ndarray) -> float:
-    """Eşit Hata Oranı (Equal Error Rate — EER) hesaplar."""
+    """Parçalı doğrusal ROC kesişim enterpolasyonu ile Eşit Hata Oranı (EER) hesaplar."""
     try:
         fpr, tpr, _ = roc_curve(y_true, y_scores, pos_label=1)
         fnr = 1.0 - tpr
-        idx = int(np.nanargmin(np.abs(fpr - fnr)))
+        if len(fpr) < 2 or np.all(np.isnan(fpr)) or np.all(np.isnan(fnr)):
+            return 0.5
+        diff = fpr - fnr
+        exact = np.where(diff == 0.0)[0]
+        if len(exact) > 0:
+            return float(np.clip(fpr[int(exact[0])], 0.0, 1.0))
+        crossings = np.where((diff[:-1] <= 0.0) & (diff[1:] >= 0.0))[0]
+        if len(crossings) > 0:
+            i = int(crossings[0])
+            d0, d1 = float(diff[i]), float(diff[i + 1])
+            t = -d0 / (d1 - d0) if d1 != d0 else 0.5
+            eer = float(fpr[i] + t * (fpr[i + 1] - fpr[i]))
+            return float(np.clip(eer, 0.0, 1.0))
+        idx = int(np.nanargmin(np.abs(diff)))
         eer = float((fpr[idx] + fnr[idx]) / 2.0)
         return float(np.clip(eer, 0.0, 1.0))
     except Exception:
@@ -235,7 +248,7 @@ class ModelEMA:
         self.updates: int = 0
 
     @torch.no_grad()
-    def update(self, model: nn.Module) -> None:
+    def update(self, model: nn.Module, only_trainable: bool = False) -> None:
         self.updates += 1
         d = min(self.decay, (1.0 + self.updates) / (10.0 + self.updates))
 
@@ -244,6 +257,8 @@ class ModelEMA:
             src = model_params.get(name)
             if src is None:
                 continue
+            if only_trainable and not src.requires_grad:
+                continue
             if ema_param.dtype.is_floating_point:
                 ema_param.mul_(d).add_(src.detach().to(dtype=ema_param.dtype), alpha=1.0 - d)
             else:
@@ -251,6 +266,8 @@ class ModelEMA:
 
         model_buffers = dict(model.named_buffers())
         for name, ema_buf in self.ema.named_buffers():
+            if only_trainable and not name.startswith("localization_head."):
+                continue
             src = model_buffers.get(name)
             if src is None:
                 continue
@@ -302,6 +319,19 @@ def build_lr_scheduler(
 # Model Fabrikası
 # ==============================================================================
 
+def is_no_decay(param_name: str, param: torch.Tensor) -> bool:
+    """Weight decay uygulanmayacak parametreleri (norm, bias, gate, scale vb.) belirler."""
+    lname = param_name.lower()
+    return (
+        param.ndim <= 1
+        or param_name.endswith(".bias")
+        or any(
+            tok in lname
+            for tok in ("bn", "norm", "alpha", "gamma", "qpc_norm", "freq_gate_logits", "band_scales")
+        )
+    )
+
+
 def create_model_and_loss(
     model_name: str,
     ablation_mode: str = "full",
@@ -313,6 +343,8 @@ def create_model_and_loss(
     drop_path_rate: float = 0.1,
     dropout: float = 0.2,
     ccm_real_margin: float = 0.65,
+    lambda_rrr: float = 0.02,
+    lambda_weak_mask: float = 0.02,
 ) -> Tuple[nn.Module, nn.Module]:
     """Model ve kayıp fonksiyonunu parametrelere göre örneklendirir."""
     if model_name.lower() == "phdnet":
@@ -327,6 +359,8 @@ def create_model_and_loss(
             lambda_dice=lambda_dice,
             lambda_ccm=actual_ccm,
             ccm_real_margin=ccm_real_margin,
+            lambda_rrr=lambda_rrr,
+            lambda_weak_mask=lambda_weak_mask,
             label_smoothing=label_smoothing,
         ).to(device)
     elif model_name.lower() == "meso4":
@@ -362,6 +396,8 @@ def train_one_epoch(
     running_bce = 0.0
     running_ccm = 0.0
     running_dice = 0.0
+    running_rrr = 0.0
+    running_weak = 0.0
     total_steps = 0
 
     for batch in dataloader:
@@ -382,12 +418,16 @@ def train_one_epoch(
                 bce_val = loss_dict["bce_loss"]
                 ccm_val = loss_dict["ccm_loss"]
                 dice_val = loss_dict["dice_loss"] or 0.0
+                rrr_val = float(loss_dict.get("rrr_loss", 0.0))
+                weak_val = float(loss_dict.get("weak_mask_loss", 0.0))
             else:
                 logits = model(rgb)
                 loss = criterion(logits, labels.float().view(-1, 1))
                 bce_val = float(loss.detach().item())
                 ccm_val = 0.0
                 dice_val = 0.0
+                rrr_val = 0.0
+                weak_val = 0.0
 
         if scaler is not None and scaler.is_enabled():
             scaler.scale(loss).backward()
@@ -410,12 +450,15 @@ def train_one_epoch(
         running_bce += bce_val
         running_ccm += ccm_val
         running_dice += dice_val
+        running_rrr += rrr_val
+        running_weak += weak_val
         total_steps += 1
 
         if total_steps % 200 == 0:
             logger.info(
-                "  -> Adım [%d/%d] | Anlık Kayıp: Toplam=%.4f, BCE=%.4f, CCM=%.4f, Dice=%.4f",
-                total_steps, len(dataloader), float(loss.detach().item()), bce_val, ccm_val, dice_val
+                "  -> Adım [%d/%d] | Anlık Kayıp: Toplam=%.4f, BCE=%.4f, CCM=%.4f, Dice=%.4f, RRR=%.4f, Weak=%.4f",
+                total_steps, len(dataloader), float(loss.detach().item()),
+                bce_val, ccm_val, dice_val, rrr_val, weak_val,
             )
 
     steps = max(1, total_steps)
@@ -424,6 +467,8 @@ def train_one_epoch(
         "bce": round(running_bce / steps, 4),
         "ccm": round(running_ccm / steps, 4),
         "dice": round(running_dice / steps, 4),
+        "rrr": round(running_rrr / steps, 4),
+        "weak": round(running_weak / steps, 4),
     }
 
 
@@ -560,6 +605,199 @@ def evaluate_validation(
     video_metrics = aggregate_video_metrics(all_video_ids, all_labels, all_probs)
 
     return frame_metrics, video_metrics, val_stats
+
+
+# ==============================================================================
+# Stage 2: Dondurulmuş Omurga ile LocalizationHead İnce Ayarı
+# ==============================================================================
+
+def run_stage2_loc_finetune(
+    model: nn.Module,
+    criterion: nn.Module,
+    train_loader: DataLoader,
+    val_loader: DataLoader,
+    scaler: Optional[torch.cuda.amp.GradScaler],
+    device: torch.device,
+    use_amp: bool,
+    amp_dtype: torch.dtype,
+    args: argparse.Namespace,
+    stage2_epochs: int,
+    ckpt_dir: Path,
+    source_ckpt_path: Optional[Path] = None,
+) -> Tuple[List[Dict[str, Any]], float, Optional[str]]:
+    """Stage 2: Backbone ve sınıflandırıcıyı dondurup yalnızca localization_head'i ince ayar yapar."""
+    if source_ckpt_path is not None and source_ckpt_path.is_file():
+        logger.info("Stage 2 için kontrol noktası yükleniyor: %s", source_ckpt_path)
+        ckpt_data = torch.load(source_ckpt_path, map_location=device)
+        incompatible = model.load_state_dict(ckpt_data["model_state_dict"], strict=False)
+        if incompatible.missing_keys:
+            logger.warning("Stage 2 checkpoint eksik anahtarlar: %s", incompatible.missing_keys)
+
+    for name, param in model.named_parameters():
+        param.requires_grad = ("localization_head" in name)
+
+    def set_stage2_train_mode(m: nn.Module) -> None:
+        m.eval()
+        if hasattr(m, "localization_head") and m.localization_head is not None:
+            m.localization_head.train()
+
+    decay_params: List[torch.Tensor] = []
+    no_decay_params: List[torch.Tensor] = []
+    for name, param in model.named_parameters():
+        if not param.requires_grad:
+            continue
+        (no_decay_params if is_no_decay(name, param) else decay_params).append(param)
+
+    candidate_groups = [
+        {"params": decay_params, "lr": args.stage2_lr, "weight_decay": args.weight_decay, "name": "loc_decay"},
+        {"params": no_decay_params, "lr": args.stage2_lr, "weight_decay": 0.0, "name": "loc_no_decay"},
+    ]
+    param_groups = [g for g in candidate_groups if len(g["params"]) > 0]
+    if not param_groups:
+        logger.warning("Stage 2 için eğitilebilir localization_head parametresi bulunamadı, atlanıyor.")
+        return [], -1.0, None
+
+    trainable_params = [p for p in model.parameters() if p.requires_grad]
+    logger.info(
+        "Stage 2 Localization Fine-Tuning başlıyor: epochs=%d, lr=%.2e, decay=%d, no_decay=%d",
+        stage2_epochs, args.stage2_lr,
+        sum(p.numel() for p in decay_params),
+        sum(p.numel() for p in no_decay_params),
+    )
+
+    optimizer = torch.optim.AdamW(param_groups)
+    steps_per_epoch = max(1, len(train_loader))
+    eta_min_ratio = min(1.0, max(0.0, args.eta_min / max(1e-12, args.stage2_lr)))
+    scheduler = build_lr_scheduler(
+        optimizer=optimizer,
+        warmup_epochs=1 if stage2_epochs > 1 else 0,
+        total_epochs=stage2_epochs,
+        steps_per_epoch=steps_per_epoch,
+        last_step=-1,
+        eta_min_ratio=eta_min_ratio,
+    )
+    stage2_ema: Optional[ModelEMA] = None if args.no_ema else ModelEMA(model, decay=0.995)
+
+    best_staged_ckpt_path = ckpt_dir / f"best_staged_{args.model}_{args.ablation}.pt"
+    best_staged_pix_dice = -1.0
+    stage2_history: List[Dict[str, Any]] = []
+
+    for s2_epoch in range(1, stage2_epochs + 1):
+        t0 = time.perf_counter()
+        set_stage2_train_mode(model)
+        running_loss = 0.0
+        running_dice = 0.0
+        running_rrr = 0.0
+        running_weak = 0.0
+        total_steps = 0
+
+        for batch in train_loader:
+            rgb = batch["rgb"].to(device, non_blocking=True)
+            labels = batch["label"].to(device, non_blocking=True)
+            mask = batch["mask"].to(device, non_blocking=True)
+            has_mask = batch["has_mask"].to(device, non_blocking=True)
+            is_sbi_raw = batch.get("is_sbi")
+            is_sbi = is_sbi_raw.to(device, non_blocking=True) if is_sbi_raw is not None else None
+
+            optimizer.zero_grad(set_to_none=True)
+            with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=use_amp):
+                outputs = model(rgb, compute_mask=True)
+                loss_dict = criterion(
+                    outputs, labels, mask_targets=mask, has_mask=has_mask,
+                    is_sbi=is_sbi,
+                    classifier=getattr(model, "classify_from_pooled", getattr(model, "classifier", None)),
+                    loc_only=True,
+                )
+                loss = loss_dict["total_loss"]
+                dice_val = float(loss_dict.get("dice_loss") or 0.0)
+                rrr_val = float(loss_dict.get("rrr_loss", 0.0))
+                weak_val = float(loss_dict.get("weak_mask_loss", 0.0))
+
+            if loss.requires_grad:
+                if scaler is not None and scaler.is_enabled():
+                    scaler.scale(loss).backward()
+                    scaler.unscale_(optimizer)
+                    torch.nn.utils.clip_grad_norm_(trainable_params, max_norm=2.0)
+                    scaler.step(optimizer)
+                    scaler.update()
+                else:
+                    loss.backward()
+                    torch.nn.utils.clip_grad_norm_(trainable_params, max_norm=2.0)
+                    optimizer.step()
+
+                if stage2_ema is not None:
+                    stage2_ema.update(model, only_trainable=True)
+
+            scheduler.step()
+            running_loss += float(loss.detach().item())
+            running_dice += dice_val
+            running_rrr += rrr_val
+            running_weak += weak_val
+            total_steps += 1
+
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
+
+        eval_model = stage2_ema.ema if stage2_ema is not None else model
+        val_frame, val_video, val_stats = evaluate_validation(
+            eval_model=eval_model,
+            criterion=criterion,
+            dataloader=val_loader,
+            device=device,
+            is_phdnet=True,
+            use_amp=use_amp,
+            amp_dtype=amp_dtype,
+        )
+
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
+
+        steps = max(1, total_steps)
+        dt = time.perf_counter() - t0
+        pix_dice = val_stats["val_pixel_dice"]
+        pix_iou = val_stats["val_pixel_iou"]
+        vid_auc = val_video["auc"]
+
+        logger.info(
+            "Epoch [S2 %d/%d] (%.1fs) | TrainLoc=%.4f (Dice=%.4f, RRR=%.4f, Weak=%.4f) | "
+            "Val PixDice=%.4f, Val PixIoU=%.4f | Val Video-AUC=%.4f (zero drift check)",
+            s2_epoch, stage2_epochs, dt,
+            running_loss / steps, running_dice / steps, running_rrr / steps, running_weak / steps,
+            pix_dice, pix_iou, vid_auc,
+        )
+
+        stage2_history.append({
+            "stage2_epoch": s2_epoch,
+            "train_loss": round(running_loss / steps, 4),
+            "train_dice": round(running_dice / steps, 4),
+            "train_rrr": round(running_rrr / steps, 4),
+            "train_weak": round(running_weak / steps, 4),
+            "val_pixel_dice": pix_dice,
+            "val_pixel_iou": pix_iou,
+            "val_video_auc": vid_auc,
+            "frame_metrics": val_frame,
+            "video_metrics": val_video,
+            "duration_sec": round(dt, 2),
+        })
+
+        if pix_dice > best_staged_pix_dice:
+            best_staged_pix_dice = pix_dice
+            best_state = stage2_ema.ema.state_dict() if stage2_ema is not None else model.state_dict()
+            torch.save({
+                "stage2_epoch": s2_epoch,
+                "model_name": args.model,
+                "ablation_mode": args.ablation,
+                "model_state_dict": best_state,
+                "best_staged_pixel_dice": best_staged_pix_dice,
+                "best_video_auc": vid_auc,
+                "frame_metrics": val_frame,
+                "video_metrics": val_video,
+                "args": vars(args),
+            }, best_staged_ckpt_path)
+            logger.info("  --> Yeni en iyi Stage 2 modeli kaydedildi! PixDice=%.4f -> %s",
+                        best_staged_pix_dice, best_staged_ckpt_path)
+
+    return stage2_history, best_staged_pix_dice, str(best_staged_ckpt_path)
 
 
 # ==============================================================================
@@ -700,18 +938,9 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
         drop_path_rate=args.drop_path_rate,
         dropout=args.dropout,
         ccm_real_margin=args.ccm_real_margin,
+        lambda_rrr=args.lambda_rrr,
+        lambda_weak_mask=args.lambda_weak_mask,
     )
-
-    def is_no_decay(param_name: str, param: torch.Tensor) -> bool:
-        lname = param_name.lower()
-        return (
-            param.ndim <= 1
-            or param_name.endswith(".bias")
-            or any(
-                tok in lname
-                for tok in ("bn", "norm", "alpha", "gamma", "qpc_norm", "freq_gate_logits", "band_scales")
-            )
-        )
 
     # 6. Optimizer (Diferansiyel Öğrenme Oranı & 4-Grup Weight Decay Ayrımı) ve EMA
     if is_phdnet:
@@ -872,7 +1101,11 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
 
     t_start = time.perf_counter()
 
-    for epoch in range(start_epoch, epochs + 1):
+    skip_stage1 = bool(getattr(args, "freeze_backbone_for_loc", False) and resume_target is not None and resume_target.is_file())
+    if skip_stage1:
+        logger.info("--freeze_backbone_for_loc ve --resume aktif: Stage 1 atlanıyor, doğrudan Stage 2 çalıştırılıyor.")
+
+    for epoch in ([] if skip_stage1 else range(start_epoch, epochs + 1)):
         t0 = time.perf_counter()
         if is_phdnet and args.ablation != "no_ccm":
             if args.ccm_warmup_epochs > 0:
@@ -921,12 +1154,13 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
         forensic_score = round(0.75 * val_video["auc"] + 0.25 * (pix_dice if pix_dice is not None else 0.0), 4)
 
         logger.info(
-            "Epoch [%d/%d] (%.1fs) | Train=%.4f (BCE=%.4f, CCM=%.4f, Dice=%.4f) | "
+            "Epoch [%d/%d] (%.1fs) | Train=%.4f (BCE=%.4f, CCM=%.4f, Dice=%.4f, RRR=%.4f, Weak=%.4f) | "
             "Val=%.4f (BCE=%.4f, CCM=%.4f, Dice=%.4f | PixDice=%.4f, PixIoU=%.4f) | "
             "Kare AUC=%.4f | Video AUC=%.4f, EER=%.4f | Forensic=%.4f | "
             "F1(0.5)=%.4f | Opt-F1(τ=%.2f)=%.4f, Opt-Acc=%.4f | LR=%.2e",
             epoch, epochs, dt,
             train_res["loss"], train_res["bce"], train_res["ccm"], train_res["dice"],
+            train_res["rrr"], train_res["weak"],
             val_stats["val_loss"], val_stats["val_bce"], val_stats["val_ccm"], val_stats["val_dice"],
             pix_dice, val_stats["val_pixel_iou"],
             val_frame["auc"],
@@ -941,6 +1175,8 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
             "train_bce": train_res["bce"],
             "train_ccm": train_res["ccm"],
             "train_dice": train_res["dice"],
+            "train_rrr": train_res["rrr"],
+            "train_weak": train_res["weak"],
             "val_loss": val_stats["val_loss"],
             "val_bce": val_stats["val_bce"],
             "val_ccm": val_stats["val_ccm"],
@@ -1077,12 +1313,57 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
             logger.info("Eğitim kullanıcı tarafından belirlenen zaman sınırında tamamlandı.")
             break
 
+    stage2_epochs = min(args.stage2_loc_epochs, 1) if args.smoke_test else args.stage2_loc_epochs
+    stage2_history: List[Dict[str, Any]] = []
+    best_staged_pix_dice = -1.0
+    best_staged_ckpt: Optional[str] = None
+
+    if is_phdnet and stage2_epochs > 0:
+        if skip_stage1:
+            s2_source = None
+        elif best_cls_ckpt_path.is_file():
+            s2_source = best_cls_ckpt_path
+        elif best_ckpt_path.is_file():
+            s2_source = best_ckpt_path
+        else:
+            s2_source = None
+
+        stage2_history, best_staged_pix_dice, best_staged_ckpt = run_stage2_loc_finetune(
+            model=model,
+            criterion=criterion,
+            train_loader=train_loader,
+            val_loader=val_loader,
+            scaler=scaler,
+            device=device,
+            use_amp=use_amp,
+            amp_dtype=amp_dtype,
+            args=args,
+            stage2_epochs=stage2_epochs,
+            ckpt_dir=ckpt_dir,
+            source_ckpt_path=s2_source,
+        )
+
+        with open(history_path, "w", encoding="utf-8") as f:
+            json.dump({
+                "model": args.model,
+                "ablation": args.ablation,
+                "best_forensic_score": best_forensic_score,
+                "best_video_auc": best_vid_auc,
+                "best_pixel_dice": best_pix_dice,
+                "best_staged_pixel_dice": best_staged_pix_dice,
+                "history": history,
+                "stage2_loc_history": stage2_history,
+            }, f, indent=2)
+
     total_time = time.perf_counter() - t_start
-    logger.info("Eğitim tamamlandı! Toplam süre: %.1f sn | En iyi Video-AUC: %.4f", total_time, best_vid_auc)
+    logger.info("Eğitim tamamlandı! Toplam süre: %.1f sn | En iyi Video-AUC: %.4f | En iyi Staged PixDice: %.4f",
+                total_time, best_vid_auc, best_staged_pix_dice)
 
     return {
         "best_video_auc": best_vid_auc,
         "best_checkpoint": str(best_ckpt_path),
+        "best_staged_checkpoint": best_staged_ckpt,
+        "best_staged_pixel_dice": best_staged_pix_dice,
         "history_file": str(history_path),
         "total_time_sec": total_time,
     }
@@ -1135,6 +1416,16 @@ def parse_args(raw_args: Optional[List[str]] = None) -> argparse.Namespace:
                         help="CCM kaybı ağırlığı için doğrusal ısınma epoch sayısı")
     parser.add_argument("--ccm_real_margin", type=float, default=0.65,
                         help="CCM gerçek-merkez ayrım marjı")
+    parser.add_argument("--lambda_rrr", type=float, default=0.02,
+                        help="RRR (Right for the Right Reasons) kaybı ağırlığı")
+    parser.add_argument("--lambda_weak_mask", type=float, default=0.02,
+                        help="Zayıf maske (border + containment) kaybı ağırlığı")
+    parser.add_argument("--stage2_loc_epochs", type=int, default=6,
+                        help="Stage 2 dondurulmuş omurga lokalizasyon ince ayar epoch sayısı (0 devre dışı bırakır)")
+    parser.add_argument("--stage2_lr", type=float, default=3e-4,
+                        help="Stage 2 localization_head öğrenme oranı")
+    parser.add_argument("--freeze_backbone_for_loc", action="store_true", default=False,
+                        help="--resume ile birlikte kullanıldığında Stage 1'i atlayıp doğrudan Stage 2 çalıştırır")
     parser.add_argument("--min_epochs", type=int, default=12,
                         help="Erken durdurmanın devreye girebileceği minimum epoch sayısı")
     parser.add_argument("--early_stop_patience", type=int, default=8,

@@ -454,10 +454,8 @@ def compute_deletion_insertion_auc(
     rgb: torch.Tensor,
     cam_224_norm: np.ndarray,
 ) -> Tuple[float, float]:
-    """Computes Gaussian-blur (sigma=11) Deletion and Insertion AUC over 11 steps (0%..100%)."""
-    rgb_np = (rgb[0].permute(1, 2, 0).detach().cpu().numpy() * 255.0).clip(0, 255).astype(np.uint8)
-    blur_np = cv2.GaussianBlur(rgb_np, (31, 31), 11)
-    rgb_blur = torch.from_numpy(blur_np).permute(2, 0, 1).float().div(255.0).unsqueeze(0).to(rgb.device)
+    """Computes neutral mean-pixel Deletion and Insertion AUC over 11 steps (0%..100%)."""
+    rgb_baseline = rgb.mean(dim=(2, 3), keepdim=True).expand_as(rgb)
 
     order = torch.from_numpy(np.argsort(-cam_224_norm.reshape(-1))).to(rgb.device)
     total_px = order.numel()
@@ -466,7 +464,7 @@ def compute_deletion_insertion_auc(
     del_batch = []
     ins_batch = []
     rgb_flat = rgb.view(1, 3, -1)
-    blur_flat = rgb_blur.view(1, 3, -1)
+    base_flat = rgb_baseline.reshape(1, 3, -1)
 
     for frac in fracs:
         k = int(round(float(frac) * total_px))
@@ -474,10 +472,10 @@ def compute_deletion_insertion_auc(
 
         d_img = rgb_flat.clone()
         if k > 0:
-            d_img[:, :, idx] = blur_flat[:, :, idx]
+            d_img[:, :, idx] = base_flat[:, :, idx]
         del_batch.append(d_img.view(1, 3, 224, 224))
 
-        i_img = blur_flat.clone()
+        i_img = base_flat.clone()
         if k > 0:
             i_img[:, :, idx] = rgb_flat[:, :, idx]
         ins_batch.append(i_img.view(1, 3, 224, 224))
@@ -796,6 +794,20 @@ def run_xai_inspection(args: argparse.Namespace) -> Dict[str, Any]:
 
     # Render 3 publication-style diagnostic panels
     panel_meta: Dict[str, List[str]] = {}
+    if getattr(args, "title_prefix", None):
+        title_prefix = str(args.title_prefix)
+    else:
+        ckpt_lower = str(Path(args.checkpoint)).lower()
+        if "phase3" in ckpt_lower:
+            title_prefix = "Phase 3 XAI"
+        elif "phase2b" in ckpt_lower:
+            title_prefix = "Phase 2B XAI"
+        elif "phase2" in ckpt_lower:
+            title_prefix = "Phase 2 XAI"
+        elif "phase1" in ckpt_lower:
+            title_prefix = "Phase 1 XAI"
+        else:
+            title_prefix = "PHD-Net XAI"
 
     # Panel 1: 2 c23 + 2 c40
     p1_rows: List[Dict[str, Any]] = []
@@ -806,7 +818,7 @@ def run_xai_inspection(args: argparse.Namespace) -> Dict[str, Any]:
             for c in chosen:
                 c["tag"] = f"{c['manipulation']} ({c['compression']}) | {c['video_id']}"
                 p1_rows.append(c)
-    _render_panel(p1_rows, "Phase 1 XAI: FF++ Seen Manipulations (c23 vs c40)", panels_dir / "panel_ffpp_df_f2f.png")
+    _render_panel(p1_rows, f"{title_prefix}: FF++ Seen Manipulations (c23 vs c40)", panels_dir / "panel_ffpp_df_f2f.png")
     panel_meta["panel_ffpp_df_f2f"] = [r["tag"] for r in p1_rows]
 
     # Panel 2: 1 high-prob FaceShifter, 1 low-prob/missed FaceShifter (<0.20), 1 DFD fake, 1 actors real (highest FP)
@@ -835,7 +847,7 @@ def run_xai_inspection(args: argparse.Namespace) -> Dict[str, Any]:
 
     _render_panel(
         p2_rows,
-        "Phase 1 XAI: Unseen Manipulations (FaceShifter, DFD, Actors Real)",
+        f"{title_prefix}: Unseen Manipulations (FaceShifter, DFD, Actors Real)",
         panels_dir / "panel_p2_faceshifter_dfd.png",
     )
     panel_meta["panel_p2_faceshifter_dfd"] = [r["tag"] for r in p2_rows]
@@ -864,7 +876,7 @@ def run_xai_inspection(args: argparse.Namespace) -> Dict[str, Any]:
 
     _render_panel(
         p3_rows,
-        "Phase 1 XAI: Cross-Dataset Celeb-DF v2 (Fake & Real)",
+        f"{title_prefix}: Cross-Dataset Celeb-DF v2 (Fake & Real)",
         panels_dir / "panel_p3_celebdf.png",
     )
     panel_meta["panel_p3_celebdf"] = [r["tag"] for r in p3_rows]
@@ -914,6 +926,12 @@ def parse_args() -> argparse.Namespace:
         type=str,
         default=None,
         help="Device to run on (default: auto cuda/cpu).",
+    )
+    parser.add_argument(
+        "--title_prefix",
+        type=str,
+        default=None,
+        help="Panel title prefix (default: auto-derived from checkpoint path).",
     )
     return parser.parse_args()
 

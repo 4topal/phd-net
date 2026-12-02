@@ -137,9 +137,9 @@ class HarmonicEnergyRatio(nn.Module):
         mid_energy = (abs_dct * mid_m).sum(dim=(-2, -1))
         high_energy = (abs_dct * high_m).sum(dim=(-2, -1))
 
-        her_map = mid_energy / (low_energy + self.eps)
-        her_channel = mid_energy.sum(dim=(-2, -1)) / (low_energy.sum(dim=(-2, -1)) + self.eps)
-        her_global = mid_energy.sum(dim=(1, 2, 3)) / (low_energy.sum(dim=(1, 2, 3)) + self.eps)
+        her_map = torch.log1p(mid_energy) - torch.log1p(low_energy)
+        her_channel = torch.log1p(mid_energy.sum(dim=(-2, -1))) - torch.log1p(low_energy.sum(dim=(-2, -1)))
+        her_global = torch.log1p(mid_energy.sum(dim=(1, 2, 3))) - torch.log1p(low_energy.sum(dim=(1, 2, 3)))
         mean_abs_spectrum = abs_dct.mean(dim=(2, 3))
 
         return {
@@ -187,7 +187,6 @@ class LearnableFreqGate(nn.Module):
 
         self.freq_gate_logits = nn.Parameter(torch.zeros(in_channels, 8, 8))
         self.band_scales = nn.Parameter(torch.ones(in_channels, 3))
-        self.dct_norm = nn.InstanceNorm2d(in_channels * 64, affine=False, eps=1e-4)
 
         raw_freq_dim = in_channels * 64 + in_channels * 5
 
@@ -268,7 +267,6 @@ class LearnableFreqGate(nn.Module):
 
         total_gate = (freq_gate * band_weight_map).view(1, c * 64, 1, 1)
         log_dct = torch.log1p(dct_blocks.abs()).permute(0, 1, 4, 5, 2, 3).reshape(b, c * 64, hb, wb)
-        log_dct = self.dct_norm(log_dct)
         flat_dct = log_dct * total_gate
 
         if self.training and self.freq_drop_prob > 0.0:
@@ -285,14 +283,11 @@ class LearnableFreqGate(nn.Module):
             flat_dct = flat_dct * drop_map.expand(b, c, 8, 8).reshape(b, c * 64, 1, 1)
 
         her_map = her_stats["her_map"]
-        her_mean = her_map.mean(dim=(-2, -1), keepdim=True)
-        her_std = her_map.std(dim=(-2, -1), keepdim=True, unbiased=False)
-        her_map_norm = (her_map - her_mean) / (her_std + 1e-4)
-        high_to_low = her_stats["high_energy"] / (her_stats["low_energy"] + self.her_calc.eps)
+        high_to_low = torch.log1p(her_stats["high_energy"]) - torch.log1p(her_stats["low_energy"])
         band_stack = torch.cat(
             [
                 her_map,
-                her_map_norm,
+                high_to_low,
                 torch.log1p(her_stats["low_energy"]),
                 torch.log1p(her_stats["mid_energy"]),
                 torch.log1p(her_stats["high_energy"]),
@@ -344,3 +339,9 @@ if __name__ == "__main__":
         f"[OK] LFG çıktıları             : feat_28={tuple(feat_28.shape)}, feat_14={tuple(feat_14.shape)} | "
         f"grad_ok={lfg.freq_gate_logits.grad is not None}"
     )
+
+    # 4. Sıfır girdi sonluluk testi (log1p farkı taşma/NaN üretmemeli)
+    z_28, z_14, z_stats = lfg(rgb=torch.zeros(2, 3, 224, 224, device=dev))
+    assert torch.isfinite(z_28).all() and torch.isfinite(z_14).all(), "HATA: Sıfır girdide LFG NaN/Inf üretti!"
+    assert torch.isfinite(z_stats["her_map"]).all() and torch.isfinite(z_stats["her_global"]).all()
+    print("[OK] Sıfır girdi sonluluk testi geçti.")

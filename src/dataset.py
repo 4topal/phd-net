@@ -322,6 +322,31 @@ def parse_celebdf_test_list(
     return entries
 
 
+def check_celebdf_official_status(
+    celebdf_root: Optional[Union[str, Path]] = None,
+    test_list_path: Optional[Union[str, Path]] = None,
+) -> Dict[str, Any]:
+    """Celeb-DF v2 değerlendirme dizininin resmi 518-video benchmark olup olmadığını denetler."""
+    root = Path(celebdf_root) if celebdf_root is not None else get_celebdf_root()
+    txt_path = Path(test_list_path) if test_list_path is not None else root / "List_of_testing_videos.txt"
+    yt_dir = root / "YouTube-real"
+
+    has_test_list = txt_path.is_file()
+    has_youtube_real = yt_dir.is_dir() and any(yt_dir.glob("*.mp4"))
+    official = bool(has_test_list and has_youtube_real)
+
+    return {
+        "official_518_test_list": official,
+        "has_test_list": bool(has_test_list),
+        "has_youtube_real": bool(has_youtube_real),
+        "protocol_status": (
+            "official_518_test_list"
+            if official
+            else "non_official_celebreal_subset_missing_youtube_real"
+        ),
+    }
+
+
 # ==============================================================================
 # 3. DeepfakeFaceDataset (torch.utils.data.Dataset)
 # ==============================================================================
@@ -597,13 +622,6 @@ class DeepfakeFaceDataset(Dataset):
         M_hull = np.zeros((h, w), dtype=np.uint8)
         cv2.fillPoly(M_hull, [np.array(pts, dtype=np.int32).reshape((-1, 1, 2))], 1)
 
-        # %25 olasılıkla üst yüz (y <= 0.60H) veya alt yüz (y >= 0.45H) alt-bölge maskesi
-        if random.random() < 0.25:
-            if random.random() < 0.5:
-                M_hull[int(0.60 * h) + 1 :, :] = 0
-            else:
-                M_hull[: int(0.45 * h), :] = 0
-
         # YCrCb cilt olasılığı kesişimi (merkez yüz yamasından uyarlamalı istatistik)
         ycrcb = cv2.cvtColor(I_base, cv2.COLOR_RGB2YCrCb).astype(np.float32)
         cr = ycrcb[:, :, 1]
@@ -618,11 +636,71 @@ class DeepfakeFaceDataset(Dataset):
         M_skin_bin = (skin_prob > 0.25).astype(np.uint8)
         M_skin_bin = cv2.morphologyEx(M_skin_bin, cv2.MORPH_CLOSE, np.ones((5, 5), dtype=np.uint8))
 
-        M_0 = (M_hull > 0) & (M_skin_bin > 0)
-        if int(M_0.sum()) < int(0.05 * h * w):
-            mask_raw = (M_hull > 0).astype(np.uint8) * 255
+        M_hull_skin = (M_hull > 0) & (M_skin_bin > 0)
+        if int(M_hull_skin.sum()) < int(0.05 * h * w):
+            M_hull_skin = M_hull > 0
+
+        # 3 rastgele harmanlama kipi: tam yüz (%40), anatomik alt-bölge (%30), yerel DFD yaması (%30)
+        mode_r = random.random()
+        if mode_r < 0.40:
+            # Kip A: Tam yüz anatomik kabuk + YCrCb cilt kesişimi
+            mask_raw = M_hull_skin.astype(np.uint8) * 255
+            sigma = random.uniform(2.5, 9.0)
+        elif mode_r < 0.70:
+            # Kip B: Anatomik alt-bölge (göz/kaş, ağız/çene, burun/orta yüz, sol/sağ yanak)
+            sub_mask = np.zeros((h, w), dtype=bool)
+            region_choice = random.choice(["upper", "lower", "center", "left_cheek", "right_cheek"])
+            if region_choice == "upper":
+                sub_mask[int(0.22 * h) : int(0.50 * h) + 1, :] = True
+            elif region_choice == "lower":
+                sub_mask[int(0.52 * h) : int(0.85 * h) + 1, :] = True
+            elif region_choice == "center":
+                sub_mask[int(0.34 * h) : int(0.66 * h) + 1, int(0.30 * w) : int(0.70 * w) + 1] = True
+            elif region_choice == "left_cheek":
+                sub_mask[int(0.40 * h) : int(0.72 * h) + 1, int(0.20 * w) : int(0.48 * w) + 1] = True
+            else:
+                sub_mask[int(0.40 * h) : int(0.72 * h) + 1, int(0.52 * w) : int(0.80 * w) + 1] = True
+
+            sub_inter = sub_mask & M_hull_skin
+            if int(sub_inter.sum()) < int(0.02 * h * w):
+                sub_inter = sub_mask & (M_hull > 0)
+            if int(sub_inter.sum()) < int(0.02 * h * w):
+                sub_inter = M_hull_skin
+            mask_raw = sub_inter.astype(np.uint8) * 255
+            sigma = random.uniform(2.5, 9.0)
         else:
-            mask_raw = M_0.astype(np.uint8) * 255
+            # Kip C: Yerel DFD benzeri yama ([0.18W, 0.82W] x [0.18H, 0.82H] içinde ~%15-%45 yüz alanı)
+            mask_raw = np.zeros((h, w), dtype=np.uint8)
+            x_min, x_max = int(0.18 * w), int(0.82 * w)
+            y_min, y_max = int(0.18 * h), int(0.82 * h)
+            if random.random() < 0.5:
+                # Yuvarlatılmış dikdörtgen
+                pw = int(random.uniform(0.25, 0.43) * w)
+                ph = int(random.uniform(0.25, 0.43) * h)
+                x0 = random.randint(x_min, max(x_min, x_max - pw))
+                y0 = random.randint(y_min, max(y_min, y_max - ph))
+                x1, y1 = min(x_max, x0 + pw), min(y_max, y0 + ph)
+                rad = max(4, min(pw, ph) // 5)
+                cv2.rectangle(mask_raw, (x0 + rad, y0), (x1 - rad, y1), 255, -1)
+                cv2.rectangle(mask_raw, (x0, y0 + rad), (x1, y1 - rad), 255, -1)
+                for cx_r, cy_r in [(x0 + rad, y0 + rad), (x1 - rad, y0 + rad), (x0 + rad, y1 - rad), (x1 - rad, y1 - rad)]:
+                    cv2.circle(mask_raw, (cx_r, cy_r), rad, 255, -1)
+            else:
+                # 5-8 köşeli dışbükey çokgen
+                n_pts = random.randint(5, 8)
+                pcx = random.uniform(0.34, 0.66) * w
+                pcy = random.uniform(0.34, 0.66) * h
+                angs = sorted([random.uniform(0.0, 2.0 * math.pi) for _ in range(n_pts)])
+                poly_pts = []
+                for ang in angs:
+                    rx = random.uniform(0.14, 0.27) * w
+                    ry = random.uniform(0.14, 0.27) * h
+                    px = int(np.clip(pcx + rx * math.cos(ang), x_min, x_max))
+                    py = int(np.clip(pcy + ry * math.sin(ang), y_min, y_max))
+                    poly_pts.append([px, py])
+                hull_pts = cv2.convexHull(np.array(poly_pts, dtype=np.int32))
+                cv2.fillPoly(mask_raw, [hull_pts], 255)
+            sigma = random.uniform(1.5, 7.0)
 
         # Çok ölçekli sınır yumuşatma: isteğe bağlı 3x3 morfoloji + Gauss bulanıklaştırma
         morph_r = random.random()
@@ -631,18 +709,21 @@ class DeepfakeFaceDataset(Dataset):
         elif morph_r < 0.66:
             mask_raw = cv2.dilate(mask_raw, np.ones((3, 3), dtype=np.uint8), iterations=1)
 
-        sigma = random.uniform(2.5, 9.0)
-        ksize = max(9, int(round(3.0 * sigma)) | 1)
+        ksize = max(5, int(round(3.0 * sigma)) | 1)
         mask_smooth = cv2.GaussianBlur(mask_raw, (ksize, ksize), sigma)
         M = mask_smooth.astype(np.float32) / 255.0
+
+        # Adli ikili maske: mask = (M > 0.15); boş maske olasılığına karşı güvenli geri dönüş
+        mask_binary = ((M > 0.15).astype(np.float32) * 255.0).astype(np.uint8)
+        if int((mask_binary > 0).sum()) == 0:
+            mask_smooth = cv2.GaussianBlur(M_hull_skin.astype(np.uint8) * 255, (9, 9), 3.0)
+            M = mask_smooth.astype(np.float32) / 255.0
+            mask_binary = ((M > 0.15).astype(np.float32) * 255.0).astype(np.uint8)
 
         # İki kopyayı M ile harmanla
         M_3d = M[:, :, np.newaxis]
         blended = (1.0 - M_3d) * copy1 + M_3d * copy2_final
         blended_rgb = np.clip(blended, 0.0, 255.0).astype(np.uint8)
-
-        # Adli ikili maske: mask = (M > 0.15)
-        mask_binary = ((M > 0.15).astype(np.float32) * 255.0).astype(np.uint8)
 
         return blended_rgb, mask_binary
 
@@ -855,6 +936,20 @@ class BalancedBatchSampler(Sampler):
             raise ValueError("BalancedBatchSampler: Veri setinde hiç Sahte (label=1) örnek bulunamadı!")
 
         self.rng = random.Random(seed)
+        self.n_sbi = max(1, (self.batch_size * 3) // 16) if self.use_det_sbi else 0
+        self.n_fake = self.half_b - self.n_sbi
+
+        # Kalıcı havuzlar ve işaretçiler (her epoch'ta sıfırdan karıştırmayı önler)
+        self._real_pool: List[int] = list(self.real_indices)
+        self.rng.shuffle(self._real_pool)
+        self._real_ptr: int = 0
+
+        self._fake_pools: Dict[str, List[int]] = {k: list(v) for k, v in self.fake_groups.items()}
+        for k in self._fake_pools:
+            self.rng.shuffle(self._fake_pools[k])
+        self._fake_ptrs: Dict[str, int] = {k: 0 for k in self._fake_pools}
+        self._group_keys: List[str] = sorted(self._fake_pools.keys())
+        self._group_cursor: int = 0
 
     def __len__(self) -> int:
         # Gerçek veya sahte örnek sayısına göre batch sayısı kestirimi
@@ -863,79 +958,51 @@ class BalancedBatchSampler(Sampler):
         batches = max_samples // self.half_b
         return max(1, batches)
 
+    def _next_real(self) -> int:
+        if self._real_ptr >= len(self._real_pool):
+            self.rng.shuffle(self._real_pool)
+            self._real_ptr = 0
+        idx = self._real_pool[self._real_ptr]
+        self._real_ptr += 1
+        return idx
+
+    def _next_fake(self) -> int:
+        grp = self._group_keys[self._group_cursor % len(self._group_keys)]
+        self._group_cursor += 1
+        pool = self._fake_pools[grp]
+        if self._fake_ptrs[grp] >= len(pool):
+            self.rng.shuffle(pool)
+            self._fake_ptrs[grp] = 0
+        idx = pool[self._fake_ptrs[grp]]
+        self._fake_ptrs[grp] += 1
+        return idx
+
     def __iter__(self) -> Iterator[Union[List[int], List[Tuple[int, bool]]]]:
         num_batches = len(self)
-        real_pool = list(self.real_indices)
-        self.rng.shuffle(real_pool)
-        real_ptr = 0
-
-        # Her manipülasyon havuzunu kopyala ve karıştır
-        fake_pools = {k: list(v) for k, v in self.fake_groups.items()}
-        for k in fake_pools:
-            self.rng.shuffle(fake_pools[k])
-        fake_ptrs = {k: 0 for k in fake_pools}
-        group_keys = sorted(fake_pools.keys())
-        quarter_b = self.batch_size // 4
-
         for _ in range(num_batches):
             if self.use_det_sbi:
                 batch_det: List[Tuple[int, bool]] = []
-
                 # 1. Gerçek örnekler (half_b adet)
                 for _ in range(self.half_b):
-                    if real_ptr >= len(real_pool):
-                        self.rng.shuffle(real_pool)
-                        real_ptr = 0
-                    batch_det.append((real_pool[real_ptr], False))
-                    real_ptr += 1
+                    batch_det.append((self._next_real(), False))
+                # 2. SBI örnekleri (n_sbi adet, real_pool üzerinden)
+                for _ in range(self.n_sbi):
+                    batch_det.append((self._next_real(), True))
+                # 3. Veri seti sahte örnekleri (n_fake = half_b - n_sbi adet, manipülasyonlar arasında dengeli)
+                for _ in range(self.n_fake):
+                    batch_det.append((self._next_fake(), False))
 
-                # 2. SBI örnekleri (quarter_b adet, real_pool üzerinden)
-                for _ in range(quarter_b):
-                    if real_ptr >= len(real_pool):
-                        self.rng.shuffle(real_pool)
-                        real_ptr = 0
-                    batch_det.append((real_pool[real_ptr], True))
-                    real_ptr += 1
-
-                # 3. Veri seti sahte örnekleri (quarter_b adet, manipülasyonlar arasında dengeli)
-                k_idx = 0
-                for _ in range(quarter_b):
-                    grp = group_keys[k_idx % len(group_keys)]
-                    pool = fake_pools[grp]
-                    if fake_ptrs[grp] >= len(pool):
-                        self.rng.shuffle(pool)
-                        fake_ptrs[grp] = 0
-                    batch_det.append((pool[fake_ptrs[grp]], False))
-                    fake_ptrs[grp] += 1
-                    k_idx += 1
-
-                # Mini-batch içindeki sıralamayı rastgele karıştır
                 self.rng.shuffle(batch_det)
                 yield batch_det
             else:
                 batch: List[int] = []
-
                 # 1. Gerçek örnekler (half_b adet)
                 for _ in range(self.half_b):
-                    if real_ptr >= len(real_pool):
-                        self.rng.shuffle(real_pool)
-                        real_ptr = 0
-                    batch.append(real_pool[real_ptr])
-                    real_ptr += 1
-
+                    batch.append(self._next_real())
                 # 2. Sahte örnekler (half_b adet, manipülasyonlar arasında dengeli)
-                k_idx = 0
                 for _ in range(self.half_b):
-                    grp = group_keys[k_idx % len(group_keys)]
-                    pool = fake_pools[grp]
-                    if fake_ptrs[grp] >= len(pool):
-                        self.rng.shuffle(pool)
-                        fake_ptrs[grp] = 0
-                    batch.append(pool[fake_ptrs[grp]])
-                    fake_ptrs[grp] += 1
-                    k_idx += 1
+                    batch.append(self._next_fake())
 
-                # Mini-batch içindeki sıralamayı rastgele karıştır
                 self.rng.shuffle(batch)
                 yield batch
 

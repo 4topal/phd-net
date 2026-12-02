@@ -417,6 +417,10 @@ class PHDNet(nn.Module):
         # Başlık 2: Adli Lokalizasyon Isı Haritası
         self.localization_head = LocalizationHead(in_dim_14=352, skip_dim_28=160, skip_dim_56=c_56, mid_dim=96)
 
+    def classify_from_pooled(self, pooled: torch.Tensor) -> torch.Tensor:
+        """`pooled` `(B, 352)` özniteliğinden `shared_neck` + `classifier` ile logit üretir."""
+        return self.classifier(self.shared_neck(pooled))
+
     def forward(
         self,
         rgb: torch.Tensor,
@@ -522,6 +526,8 @@ class PHDNet(nn.Module):
             "mask_logits": mask_logits,
             "her_global": her_stats["her_global"],
             "phase_attention": phase_attn,
+            "fused_14": fused_14,
+            "pooled": pooled,
         }
 
 
@@ -635,6 +641,8 @@ class PHDNetMultiTaskLoss(nn.Module):
         ccm_real_margin: float = 0.65,
         ccm_temp: float = 0.10,
         label_smoothing: float = 0.05,
+        lambda_rrr: float = 0.02,
+        lambda_weak_mask: float = 0.02,
     ) -> None:
         super().__init__()
         self.bce = nn.BCEWithLogitsLoss()
@@ -645,6 +653,8 @@ class PHDNetMultiTaskLoss(nn.Module):
         self.lambda_dice = lambda_dice
         self.lambda_ccm = lambda_ccm
         self.label_smoothing = label_smoothing
+        self.lambda_rrr = lambda_rrr
+        self.lambda_weak_mask = lambda_weak_mask
 
     def forward(
         self,
@@ -653,21 +663,61 @@ class PHDNetMultiTaskLoss(nn.Module):
         mask_targets: Optional[torch.Tensor] = None,
         has_mask: Optional[torch.Tensor] = None,
         is_sbi: Optional[torch.Tensor] = None,
+        loc_only: bool = False,
+        classifier: Optional[Any] = None,
     ) -> Dict[str, Any]:
-        y_float = labels.float().view(-1, 1)
-        if self.label_smoothing > 0.0:
-            eps = self.label_smoothing
-            y_target = y_float * (1.0 - eps) + 0.5 * eps
-        else:
-            y_target = y_float
+        bce_val = 0.0
+        ccm_val = 0.0
+        rrr_val = 0.0
+        weak_val = 0.0
+        total: Optional[torch.Tensor] = None
 
-        l_bce = self.bce(outputs["logits"], y_target)
-        l_ccm = self.ccm(outputs["embedding"], labels.view(-1), is_sbi=is_sbi)
-        total = l_bce + self.lambda_ccm * l_ccm
+        if not loc_only:
+            y_float = labels.float().view(-1, 1)
+            if self.label_smoothing > 0.0:
+                eps = self.label_smoothing
+                y_target = y_float * (1.0 - eps) + 0.5 * eps
+            else:
+                y_target = y_float
+
+            l_bce = self.bce(outputs["logits"], y_target)
+            l_ccm = self.ccm(outputs["embedding"], labels.view(-1), is_sbi=is_sbi)
+            total = l_bce + self.lambda_ccm * l_ccm
+            bce_val = float(l_bce.detach().item())
+            ccm_val = float(l_ccm.detach().item())
 
         mask_logits = outputs.get("mask_logits")
         dice_eval = False
         dice_val: Optional[float] = None
+
+        a_14: Optional[torch.Tensor] = None
+        if (
+            torch.is_grad_enabled()
+            and outputs.get("pooled") is not None
+            and outputs["pooled"].requires_grad
+            and outputs.get("fused_14") is not None
+            and ((not loc_only and self.lambda_rrr > 0) or (self.lambda_weak_mask > 0 and mask_logits is not None))
+        ):
+            w_eff = torch.autograd.grad(
+                outputs["logits"].sum(),
+                outputs["pooled"],
+                retain_graph=True,
+                create_graph=False,
+            )[0].detach()
+            a_14 = (w_eff.unsqueeze(-1).unsqueeze(-1) * outputs["fused_14"]).sum(dim=1, keepdim=True)
+        elif (
+            loc_only
+            and self.lambda_weak_mask > 0
+            and mask_logits is not None
+            and classifier is not None
+            and outputs.get("pooled") is not None
+            and outputs.get("fused_14") is not None
+        ):
+            with torch.enable_grad():
+                pooled_req = outputs["pooled"].detach().requires_grad_(True)
+                logits_tmp = classifier(pooled_req)
+                w_eff = torch.autograd.grad(logits_tmp.sum(), pooled_req, create_graph=False)[0].detach()
+            a_14 = (w_eff.unsqueeze(-1).unsqueeze(-1) * outputs["fused_14"].detach()).sum(dim=1, keepdim=True)
 
         if mask_targets is not None and mask_logits is not None:
             if has_mask is not None:
@@ -697,17 +747,62 @@ class PHDNetMultiTaskLoss(nn.Module):
                     l_loc = 0.45 * l_wbce + 0.40 * l_tversky + 0.15 * l_bdice
                 else:
                     l_loc = l_wbce
-                total = total + self.lambda_dice * l_loc
+                total = (total + self.lambda_dice * l_loc) if total is not None else (self.lambda_dice * l_loc)
                 dice_val = float(l_loc.detach().item())
                 dice_eval = True
 
+        if not loc_only and self.lambda_rrr > 0 and a_14 is not None and mask_targets is not None and has_mask is not None:
+            rrr_idx = torch.nonzero(
+                (labels.view(-1) == 1) & has_mask.view(-1).bool() & (mask_targets.flatten(1).sum(dim=1) > 0),
+                as_tuple=False,
+            ).squeeze(-1)
+            if rrr_idx.numel() > 0:
+                m_14 = F.interpolate(mask_targets[rrr_idx].float(), size=a_14.shape[-2:], mode="area")
+                m_14_dil = F.max_pool2d(m_14, kernel_size=3, stride=1, padding=1).clamp(0.0, 1.0)
+                pos_act = F.relu(a_14[rrr_idx].float())
+                l_rrr = (((1.0 - m_14_dil) * pos_act).sum(dim=(1, 2, 3)) / (pos_act.sum(dim=(1, 2, 3)) + 1e-6)).mean()
+                total = total + self.lambda_rrr * l_rrr
+                rrr_val = float(l_rrr.detach().item())
+
+        if self.lambda_weak_mask > 0 and mask_logits is not None and has_mask is not None:
+            unm_idx = torch.nonzero((labels.view(-1) == 1) & (~has_mask.view(-1).bool()), as_tuple=False).squeeze(-1)
+            if unm_idx.numel() > 0:
+                unm_logits = mask_logits[unm_idx]
+                h_m, w_m = unm_logits.shape[-2:]
+                yy = torch.arange(h_m, device=unm_logits.device).unsqueeze(1)
+                xx = torch.arange(w_m, device=unm_logits.device).unsqueeze(0)
+                border_mask = (yy < 12) | (yy >= h_m - 12) | (xx < 12) | (xx >= w_m - 12)
+                border_logits = unm_logits[:, 0, border_mask]
+                l_border = F.binary_cross_entropy_with_logits(border_logits, torch.zeros_like(border_logits))
+                if a_14 is not None:
+                    a_pos = F.relu(a_14[unm_idx].detach().float())
+                    a_pos = a_pos / (a_pos.amax(dim=(2, 3), keepdim=True) + 1e-6)
+                    ah, aw = a_pos.shape[-2:]
+                    face_prior = a_pos.new_zeros(1, 1, ah, aw)
+                    r0, r1 = int(round(2.0 * ah / 14.0)), int(round(12.0 * ah / 14.0))
+                    c0, c1 = int(round(3.0 * aw / 14.0)), int(round(11.0 * aw / 14.0))
+                    face_prior[..., r0:r1, c0:c1] = 1.0
+                    a_pos = a_pos * face_prior
+                    m_14_pred = F.adaptive_avg_pool2d(torch.sigmoid(unm_logits.float()), a_pos.shape[-2:])
+                    l_contain = F.relu(0.7 * a_pos - m_14_pred).square().mean()
+                else:
+                    l_contain = unm_logits.new_tensor(0.0)
+                l_weak = l_border + l_contain
+                total = (total + self.lambda_weak_mask * l_weak) if total is not None else (self.lambda_weak_mask * l_weak)
+                weak_val = float(l_weak.detach().item())
+
+        if total is None:
+            total = outputs["logits"].new_tensor(0.0)
+
         return {
             "total_loss": total,
-            "bce_loss": float(l_bce.detach().item()),
-            "ccm_loss": float(l_ccm.detach().item()),
+            "bce_loss": bce_val,
+            "ccm_loss": ccm_val,
             "dice_loss": dice_val,
             "loc_loss": dice_val,
             "dice_evaluated": dice_eval,
+            "rrr_loss": rrr_val,
+            "weak_mask_loss": weak_val,
         }
 
 

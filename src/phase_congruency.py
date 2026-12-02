@@ -489,7 +489,6 @@ class PhaseAttentionGate(nn.Module):
 
     def __init__(self, spatial_channels: int, qpc_channels: int = 3, hidden_channels: int = 32) -> None:
         super().__init__()
-        self.qpc_norm = nn.InstanceNorm2d(qpc_channels, affine=True, eps=1e-4)
         self.encoder = nn.Sequential(
             nn.Conv2d(qpc_channels, hidden_channels, kernel_size=3, padding=1, bias=False),
             nn.BatchNorm2d(hidden_channels),
@@ -525,7 +524,6 @@ class PhaseAttentionGate(nn.Module):
         else:
             qpc_resized = qpc_map
 
-        qpc_resized = self.qpc_norm(qpc_resized)
         attn_mask = self.encoder(qpc_resized)
         gated_feat = spatial_feat * (1.0 + self.alpha * attn_mask)
         return gated_feat, attn_mask

@@ -42,12 +42,17 @@ import torch.nn as nn
 from torch.utils.data import DataLoader, Dataset
 
 # sklearn / metrik yardımcıları
-from sklearn.metrics import roc_curve, roc_auc_score
+from sklearn.metrics import (
+    accuracy_score,
+    average_precision_score,
+    f1_score,
+    roc_auc_score,
+    roc_curve,
+)
 from train import (
-    aggregate_video_metrics,
-    compute_classification_metrics,
     compute_eer,
     create_model_and_loss,
+    find_optimal_threshold,
 )
 
 # Veri seti ve yollar
@@ -55,6 +60,7 @@ from dataset import (
     DeepfakeFaceDataset,
     SyntheticSmokeDataset,
     build_or_load_ffpp_splits,
+    check_celebdf_official_status,
     parse_celebdf_test_list,
 )
 from mesonet import Meso4
@@ -100,6 +106,68 @@ def compute_pixel_metrics(
     }
 
 
+def compute_calibrated_classification_metrics(
+    y_true: np.ndarray,
+    y_probs: np.ndarray,
+    val_threshold: float = 0.5,
+) -> Dict[str, float]:
+    """Test etiketlerine dokunmadan sabit (0.50) ve val-kalibreli eşiklerle metrikleri hesaplar."""
+    y_t = np.asarray(y_true, dtype=int).reshape(-1)
+    y_p = np.asarray(y_probs, dtype=float).reshape(-1)
+
+    pred_05 = (y_p >= 0.5).astype(int)
+    pred_val = (y_p >= float(val_threshold)).astype(int)
+    f1_05 = float(f1_score(y_t, pred_05, zero_division=0))
+    acc_05 = float(accuracy_score(y_t, pred_05))
+    f1_val = float(f1_score(y_t, pred_val, zero_division=0))
+    acc_val = float(accuracy_score(y_t, pred_val))
+
+    if len(np.unique(y_t)) < 2:
+        auc, eer, ap = 0.5, 0.5, 0.5
+    else:
+        try:
+            auc = float(roc_auc_score(y_t, y_p))
+        except Exception:
+            auc = 0.5
+        eer = float(compute_eer(y_t, y_p))
+        try:
+            ap = float(average_precision_score(y_t, y_p))
+        except Exception:
+            ap = 0.5
+
+    return {
+        "auc": round(auc, 4),
+        "eer": round(eer, 4),
+        "ap": round(ap, 4),
+        "f1_at_0.50": round(f1_05, 4),
+        "acc_at_0.50": round(acc_05, 4),
+        "val_calibrated_threshold": round(float(val_threshold), 4),
+        "f1_at_val_thresh": round(f1_val, 4),
+        "acc_at_val_thresh": round(acc_val, 4),
+    }
+
+
+def aggregate_calibrated_video_metrics(
+    video_ids: Sequence[str],
+    y_true: Sequence[int],
+    y_probs: Sequence[float],
+    val_threshold: float = 0.5,
+) -> Dict[str, float]:
+    """Video düzeyinde ortalama olasılıkları hesaplayıp val-kalibreli metrikleri döndürür."""
+    v_probs_dict: Dict[str, List[float]] = defaultdict(list)
+    v_labels_dict: Dict[str, int] = {}
+    for vid, lbl, prob in zip(video_ids, y_true, y_probs):
+        v_probs_dict[vid].append(float(prob))
+        v_labels_dict[vid] = int(lbl)
+
+    v_ids = sorted(v_probs_dict.keys())
+    v_mean_probs = np.array([float(np.mean(v_probs_dict[v])) for v in v_ids], dtype=float)
+    v_true_labels = np.array([v_labels_dict[v] for v in v_ids], dtype=int)
+    return compute_calibrated_classification_metrics(
+        v_true_labels, v_mean_probs, val_threshold=val_threshold
+    )
+
+
 # ==============================================================================
 # Veri Kümesi Üzerinde İleri Çıkarım Döngüsü
 # ==============================================================================
@@ -134,6 +202,10 @@ def run_dataset_inference(
 
     pred_masks_list: List[torch.Tensor] = []
     target_masks_list: List[torch.Tensor] = []
+    real_mask_prob_sum = 0.0
+    real_mask_fp_px = 0
+    real_mask_total_px = 0
+    n_real_frames = 0
 
     model.eval()
 
@@ -148,12 +220,22 @@ def run_dataset_inference(
             out = model(rgb, compute_mask=collect_masks)
             logits = out["logits"]
             if collect_masks and out.get("mask_logits") is not None:
-                has_m = batch["has_mask"]
-                # Sadece resmi maskesi olan sahte örnekler için piksel skoru topla
-                fake_masked_idx = torch.nonzero((batch["label"] == 1) & has_m, as_tuple=False).squeeze(-1)
+                has_m = batch["has_mask"].bool()
+                non_empty_gt = batch["mask"].flatten(1).sum(dim=1) > 0
+                fake_masked_idx = torch.nonzero(
+                    (batch["label"] == 1) & has_m & non_empty_gt, as_tuple=False
+                ).squeeze(-1)
                 if fake_masked_idx.numel() > 0:
                     pred_masks_list.append(out["mask_logits"][fake_masked_idx].detach().cpu())
                     target_masks_list.append(batch["mask"][fake_masked_idx].cpu())
+
+                real_idx = torch.nonzero(batch["label"] == 0, as_tuple=False).squeeze(-1)
+                if real_idx.numel() > 0:
+                    real_probs = torch.sigmoid(out["mask_logits"][real_idx].detach().float())
+                    real_mask_prob_sum += float(real_probs.sum().item())
+                    real_mask_fp_px += int((real_probs > 0.5).sum().item())
+                    real_mask_total_px += int(real_probs.numel())
+                    n_real_frames += int(real_idx.numel())
         else:
             logits = model(rgb)
 
@@ -173,12 +255,30 @@ def run_dataset_inference(
         "compressions": all_comps,
     }
 
+    real_mean_p = round(real_mask_prob_sum / real_mask_total_px, 4) if real_mask_total_px > 0 else None
+    real_fp_rate = round(real_mask_fp_px / real_mask_total_px, 4) if real_mask_total_px > 0 else None
+
     if collect_masks and pred_masks_list:
         p_masks = torch.cat(pred_masks_list, dim=0)
         t_masks = torch.cat(target_masks_list, dim=0)
-        res["pixel_metrics"] = compute_pixel_metrics(p_masks, t_masks)
+        pix_m = compute_pixel_metrics(p_masks, t_masks)
+        res["pixel_metrics"] = {
+            "dice": pix_m["dice"],
+            "iou": pix_m["iou"],
+            "real_mask_mean_prob": real_mean_p,
+            "real_mask_fp_pixel_rate": real_fp_rate,
+            "n_fake_masked_frames": int(p_masks.shape[0]),
+            "n_real_frames": n_real_frames,
+        }
     else:
-        res["pixel_metrics"] = {"dice": None, "iou": None}
+        res["pixel_metrics"] = {
+            "dice": None,
+            "iou": None,
+            "real_mask_mean_prob": real_mean_p,
+            "real_mask_fp_pixel_rate": real_fp_rate,
+            "n_fake_masked_frames": 0,
+            "n_real_frames": n_real_frames,
+        }
 
     return res
 
@@ -294,6 +394,76 @@ def compute_video_roc(
 
 
 # ==============================================================================
+# Doğrulama Seti Üzerinden Eşik Kalibrasyonu (Test Sızıntısını Önler)
+# ==============================================================================
+
+def calibrate_val_thresholds(
+    model: nn.Module,
+    args: argparse.Namespace,
+    device: torch.device,
+    is_phdnet: bool,
+) -> Dict[str, Any]:
+    """FF++ val split (veya smoke_test sentetik val) üzerinden sabit kare ve video eşiklerini kalibre eder."""
+    logger.info(">>> Doğrulama (Val) Spliti Üzerinde Eşik Kalibrasyonu Yapılıyor...")
+    if args.smoke_test:
+        val_ds = SyntheticSmokeDataset(num_samples=64, target_size=224, seed=404)
+    else:
+        manifest_p = args.manifest_path
+        if manifest_p is None:
+            default_manifest = PROJECT_ROOT / "data" / "processed_faces" / "manifest_ffpp.json"
+            if default_manifest.is_file():
+                manifest_p = str(default_manifest)
+        val_ds = DeepfakeFaceDataset(
+            data_root=args.data_root,
+            manifest_path=manifest_p,
+            split="val",
+            compressions=["c23", "c40"],
+            manipulations=["Deepfakes", "Face2Face", "FaceSwap", "NeuralTextures"],
+            is_train=False,
+            target_size=224,
+        )
+
+    inf = run_dataset_inference(
+        model=model,
+        dataset=val_ds,
+        batch_size=args.batch_size,
+        num_workers=0 if args.smoke_test else args.num_workers,
+        device=device,
+        is_phdnet=is_phdnet,
+        collect_masks=False,
+        prefetch_factor=getattr(args, "prefetch_factor", 2),
+    )
+
+    val_frame_thresh = float(find_optimal_threshold(inf["labels"], inf["probs"]))
+    vids_comb = [f"{v}_{c}" for v, c in zip(inf["video_ids"], inf["compressions"])]
+    v_probs_dict: Dict[str, List[float]] = defaultdict(list)
+    v_labels_dict: Dict[str, int] = {}
+    for vid, lbl, prob in zip(vids_comb, inf["labels"], inf["probs"]):
+        v_probs_dict[vid].append(float(prob))
+        v_labels_dict[vid] = int(lbl)
+
+    v_ids = sorted(v_probs_dict.keys())
+    v_mean_probs = np.array([float(np.mean(v_probs_dict[v])) for v in v_ids], dtype=float)
+    v_true_labels = np.array([v_labels_dict[v] for v in v_ids], dtype=int)
+    val_video_thresh = float(find_optimal_threshold(v_true_labels, v_mean_probs))
+
+    res = {
+        "val_frame_thresh": round(val_frame_thresh, 4),
+        "val_video_thresh": round(val_video_thresh, 4),
+        "val_samples": int(len(inf["labels"])),
+        "val_videos": int(len(v_ids)),
+    }
+    logger.info(
+        "Val eşik kalibrasyonu: frame_thresh=%.4f | video_thresh=%.4f (%d kare, %d video)",
+        res["val_frame_thresh"],
+        res["val_video_thresh"],
+        res["val_samples"],
+        res["val_videos"],
+    )
+    return res
+
+
+# ==============================================================================
 # Protokol 1: Within-Dataset (FF++ Test Seti) Değerlendirmesi
 # ==============================================================================
 
@@ -302,6 +472,7 @@ def evaluate_protocol1_ffpp(
     args: argparse.Namespace,
     device: torch.device,
     is_phdnet: bool,
+    val_thresholds: Dict[str, Any],
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Protokol 1: FF++ Test spliti üzerinde c23, c40 ve birleşik değerlendirme."""
     logger.info(">>> PROTOKOL 1: Within-Dataset (FF++ Test Ayrımı) Değerlendiriliyor...")
@@ -344,17 +515,20 @@ def evaluate_protocol1_ffpp(
 
     # 1. Genel Birleşik (c23 + c40)
     # c23 ve c40 kopyalarının ayrı skorlanması için f"{v}_{c}" kullan
+    f_thresh = float(val_thresholds["val_frame_thresh"])
+    v_thresh = float(val_thresholds["val_video_thresh"])
+
     vids_comb = [f"{v}_{c}" for v, c in zip(vids, comps)]
-    comb_frame = compute_classification_metrics(labels, probs)
-    comb_video = aggregate_video_metrics(vids_comb, labels, probs)
+    comb_frame = compute_calibrated_classification_metrics(labels, probs, val_threshold=f_thresh)
+    comb_video = aggregate_calibrated_video_metrics(vids_comb, labels, probs, val_threshold=v_thresh)
     comb_video_roc = compute_video_roc(vids_comb, labels, probs)
 
     # 2. c23 Ayrımı (Sadece c23 kareleri; c40 gerçek kareler dahil EDİLMEZ!)
     idx_c23 = (comps == "c23")
     if np.sum(idx_c23) > 0:
         c23_vids = [vids[i] for i, b in enumerate(idx_c23) if b]
-        c23_frame = compute_classification_metrics(labels[idx_c23], probs[idx_c23])
-        c23_video = aggregate_video_metrics(c23_vids, labels[idx_c23], probs[idx_c23])
+        c23_frame = compute_calibrated_classification_metrics(labels[idx_c23], probs[idx_c23], val_threshold=f_thresh)
+        c23_video = aggregate_calibrated_video_metrics(c23_vids, labels[idx_c23], probs[idx_c23], val_threshold=v_thresh)
         c23_video_roc = compute_video_roc(c23_vids, labels[idx_c23], probs[idx_c23])
     else:
         c23_frame, c23_video = comb_frame, comb_video
@@ -364,8 +538,8 @@ def evaluate_protocol1_ffpp(
     idx_c40 = (comps == "c40")
     if np.sum(idx_c40) > 0:
         c40_vids = [vids[i] for i, b in enumerate(idx_c40) if b]
-        c40_frame = compute_classification_metrics(labels[idx_c40], probs[idx_c40])
-        c40_video = aggregate_video_metrics(c40_vids, labels[idx_c40], probs[idx_c40])
+        c40_frame = compute_calibrated_classification_metrics(labels[idx_c40], probs[idx_c40], val_threshold=f_thresh)
+        c40_video = aggregate_calibrated_video_metrics(c40_vids, labels[idx_c40], probs[idx_c40], val_threshold=v_thresh)
         c40_video_roc = compute_video_roc(c40_vids, labels[idx_c40], probs[idx_c40])
     else:
         c40_frame, c40_video = comb_frame, comb_video
@@ -404,10 +578,13 @@ def evaluate_protocol2_cross_manipulation(
     args: argparse.Namespace,
     device: torch.device,
     is_phdnet: bool,
+    val_thresholds: Dict[str, Any],
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Protokol 2: FaceShifter ve DeepFakeDetection üzerinde sıfır-atış değerlendirme."""
     logger.info(">>> PROTOKOL 2: Cross-Manipulation (FaceShifter & DFD) Değerlendiriliyor...")
 
+    f_thresh = float(val_thresholds["val_frame_thresh"])
+    v_thresh = float(val_thresholds["val_video_thresh"])
     results: Dict[str, Any] = {}
     roc_dict: Dict[str, Any] = {}
 
@@ -449,13 +626,45 @@ def evaluate_protocol2_cross_manipulation(
         comps = np.array(inf["compressions"])
 
         vids_comp = [f"{v}_{c}" for v, c in zip(vids, comps)]
-        frame_m = compute_classification_metrics(labels, probs)
-        video_m = aggregate_video_metrics(vids_comp, labels, probs)
+        frame_m = compute_calibrated_classification_metrics(labels, probs, val_threshold=f_thresh)
+        video_m = aggregate_calibrated_video_metrics(vids_comp, labels, probs, val_threshold=v_thresh)
         video_roc = compute_video_roc(vids_comp, labels, probs)
+
+        # Class balance & deterministic <=8 frames/video balanced frame metrics
+        n_real_frames = int(np.sum(labels == 0))
+        n_fake_frames = int(np.sum(labels == 1))
+        real_vids_set = {vc for vc, lbl in zip(vids_comp, labels) if int(lbl) == 0}
+        fake_vids_set = {vc for vc, lbl in zip(vids_comp, labels) if int(lbl) == 1}
+        total_frames = max(1, n_real_frames + n_fake_frames)
+
+        by_vc: Dict[str, List[int]] = defaultdict(list)
+        for i, vc in enumerate(vids_comp):
+            by_vc[vc].append(i)
+        rng_bal = np.random.RandomState(42)
+        bal_indices: List[int] = []
+        for vc in sorted(by_vc.keys()):
+            idxs = by_vc[vc]
+            if len(idxs) > 8:
+                chosen = rng_bal.choice(idxs, size=8, replace=False)
+                bal_indices.extend(sorted(chosen.tolist()))
+            else:
+                bal_indices.extend(idxs)
+        bal_idx_arr = np.array(bal_indices, dtype=int)
+        balanced_frame_m = compute_calibrated_classification_metrics(
+            labels[bal_idx_arr], probs[bal_idx_arr], val_threshold=f_thresh
+        )
 
         manip_entry: Dict[str, Any] = {
             "samples": len(labels),
+            "class_balance": {
+                "n_real_frames": n_real_frames,
+                "n_fake_frames": n_fake_frames,
+                "n_real_videos": len(real_vids_set),
+                "n_fake_videos": len(fake_vids_set),
+                "real_frame_ratio": round(float(n_real_frames / total_frames), 4),
+            },
             "frame_metrics": frame_m,
+            "balanced_frame_metrics": balanced_frame_m,
             "video_metrics": video_m,
         }
 
@@ -463,8 +672,8 @@ def evaluate_protocol2_cross_manipulation(
             idx_c = (comps == comp_tag)
             if np.sum(idx_c) > 0:
                 c_vids = [vids[i] for i, b in enumerate(idx_c) if b]
-                c_frame = compute_classification_metrics(labels[idx_c], probs[idx_c])
-                c_video = aggregate_video_metrics(c_vids, labels[idx_c], probs[idx_c])
+                c_frame = compute_calibrated_classification_metrics(labels[idx_c], probs[idx_c], val_threshold=f_thresh)
+                c_video = aggregate_calibrated_video_metrics(c_vids, labels[idx_c], probs[idx_c], val_threshold=v_thresh)
                 c_roc = compute_video_roc(c_vids, labels[idx_c], probs[idx_c])
             else:
                 c_frame, c_video, c_roc = frame_m, video_m, video_roc
@@ -492,14 +701,28 @@ def evaluate_protocol3_celebdf(
     args: argparse.Namespace,
     device: torch.device,
     is_phdnet: bool,
+    val_thresholds: Dict[str, Any],
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Protokol 3: Celeb-DF v2 resmi 518 test videosu üzerinde sıfır-atış değerlendirme."""
     logger.info(">>> PROTOKOL 3: Cross-Dataset (Celeb-DF v2) Değerlendiriliyor...")
 
+    f_thresh = float(val_thresholds["val_frame_thresh"])
+    v_thresh = float(val_thresholds["val_video_thresh"])
+
     if args.smoke_test:
         celeb_ds = SyntheticSmokeDataset(num_samples=64, target_size=224, seed=303)
         sample_count = len(celeb_ds)
+        celeb_status = {
+            "official_518_test_list": False,
+            "has_test_list": False,
+            "has_youtube_real": False,
+            "protocol_status": "smoke_test_synthetic",
+        }
     else:
+        celeb_status = check_celebdf_official_status(
+            celebdf_root=args.celebdf_root,
+            test_list_path=args.celebdf_test_list,
+        )
         test_entries = parse_celebdf_test_list(
             celebdf_root=args.celebdf_root,
             test_list_path=args.celebdf_test_list,
@@ -542,13 +765,15 @@ def evaluate_protocol3_celebdf(
         prefetch_factor=getattr(args, "prefetch_factor", 2),
     )
 
-    frame_m = compute_classification_metrics(inf["labels"], inf["probs"])
-    video_m = aggregate_video_metrics(inf["video_ids"], inf["labels"], inf["probs"])
+    frame_m = compute_calibrated_classification_metrics(inf["labels"], inf["probs"], val_threshold=f_thresh)
+    video_m = aggregate_calibrated_video_metrics(inf["video_ids"], inf["labels"], inf["probs"], val_threshold=v_thresh)
     video_roc = compute_video_roc(inf["video_ids"], inf["labels"], inf["probs"])
 
     return {
         "videos_in_test_list": sample_count,
         "samples_evaluated": len(inf["labels"]),
+        "official_518_test_list": bool(celeb_status["official_518_test_list"]),
+        "protocol_status": str(celeb_status["protocol_status"]),
         "frame_metrics": frame_m,
         "video_metrics": video_m,
     }, video_roc
@@ -598,7 +823,7 @@ def run_full_evaluation(args: argparse.Namespace) -> Dict[str, Any]:
             checkpoint_info = {
                 "checkpoint_path": str(args.checkpoint),
                 "trained_epoch": ckpt_data.get("epoch"),
-                "best_train_video_auc": ckpt_data.get("best_video_auc"),
+                "best_val_video_auc": ckpt_data.get("best_video_auc"),
             }
         else:
             state_dict = ckpt_data
@@ -637,14 +862,17 @@ def run_full_evaluation(args: argparse.Namespace) -> Dict[str, Any]:
     is_phdnet = (model_name.lower() == "phdnet")
     model.eval()
 
+    # 2b. Doğrulama Spliti Üzerinden Eşik Kalibrasyonu (Test sızıntısız)
+    val_thresholds = calibrate_val_thresholds(model, args, device, is_phdnet)
+
     # 3. Protokol 1: Within-Dataset (FF++)
-    proto1, proto1_roc = evaluate_protocol1_ffpp(model, args, device, is_phdnet)
+    proto1, proto1_roc = evaluate_protocol1_ffpp(model, args, device, is_phdnet, val_thresholds)
 
     # 4. Protokol 2: Cross-Manipulation
-    proto2, proto2_roc = evaluate_protocol2_cross_manipulation(model, args, device, is_phdnet)
+    proto2, proto2_roc = evaluate_protocol2_cross_manipulation(model, args, device, is_phdnet, val_thresholds)
 
     # 5. Protokol 3: Cross-Dataset (Celeb-DF v2)
-    proto3, proto3_roc = evaluate_protocol3_celebdf(model, args, device, is_phdnet)
+    proto3, proto3_roc = evaluate_protocol3_celebdf(model, args, device, is_phdnet, val_thresholds)
 
     # 6. Çıkarım Gecikmesi ve Hız Analizi
     logger.info(">>> Çıkarım Gecikmesi ve Hız Benchmark'ı Yapılıyor...")
@@ -658,6 +886,7 @@ def run_full_evaluation(args: argparse.Namespace) -> Dict[str, Any]:
         "smoke_test": args.smoke_test,
         "device": str(device),
         "checkpoint_info": checkpoint_info,
+        "val_thresholds": val_thresholds,
         "protocol_1_within_dataset_ffpp": proto1,
         "protocol_2_cross_manipulation": proto2,
         "protocol_3_cross_dataset_celebdf": proto3,
@@ -732,7 +961,7 @@ def run_full_evaluation(args: argparse.Namespace) -> Dict[str, Any]:
         p3_celeb_auc=proto3_roc["auc"],
         p3_celeb_eer=proto3_roc["eer"],
     )
-    if roc_out_path.name != "roc_data.npz":
+    if not getattr(args, "output_roc", None) and roc_out_path.name != "roc_data.npz":
         default_roc = PROJECT_ROOT / "outputs" / "logs" / "roc_data.npz"
         try:
             import shutil
@@ -746,6 +975,7 @@ def run_full_evaluation(args: argparse.Namespace) -> Dict[str, Any]:
     # 9. Konsol Özet Tablosu
     print("\n" + "=" * 80)
     print(f"  PHD-Net DEĞERLENDİRME RAPORU — Model: {model_name.upper()} (Ablasyon: {ablation_mode})")
+    print(f"  Val Kalibreli Eşikler: frame_τ={val_thresholds['val_frame_thresh']:.4f} | video_τ={val_thresholds['val_video_thresh']:.4f}")
     print("=" * 80)
     p1_comb = proto1["combined_c23_c40"]["video_metrics"]
     p1_c23 = proto1["compression_c23"]["video_metrics"]
@@ -754,30 +984,42 @@ def run_full_evaluation(args: argparse.Namespace) -> Dict[str, Any]:
 
     print("\n--- PROTOKOL 1: FF++ Within-Dataset (Video-Level Metrikler) ---")
     print(f"  Birleşik (c23 + c40) : Video-AUC: {p1_comb['auc']:.4f} | EER: {p1_comb['eer']:.4f} | AP: {p1_comb['ap']:.4f}")
-    print(f"                         Sabit (0.50)  : F1={p1_comb['f1']:.4f} | Acc={p1_comb['accuracy']:.4f}")
-    print(f"                         Optimal ({p1_comb.get('optimal_threshold', 0.5):.2f}): F1={p1_comb.get('opt_f1', p1_comb['f1']):.4f} | Acc={p1_comb.get('opt_accuracy', p1_comb['accuracy']):.4f}")
-    print(f"  c23 (Yüksek Kalite)  : Video-AUC: {p1_c23['auc']:.4f} | EER: {p1_c23['eer']:.4f} | Optimal F1: {p1_c23.get('opt_f1', p1_c23['f1']):.4f} (τ={p1_c23.get('optimal_threshold', 0.5):.2f})")
-    print(f"  c40 (Ağır Sıkıştırma): Video-AUC: {p1_c40['auc']:.4f} | EER: {p1_c40['eer']:.4f} | Optimal F1: {p1_c40.get('opt_f1', p1_c40['f1']):.4f} (τ={p1_c40.get('optimal_threshold', 0.5):.2f})")
+    print(f"                         Sabit (0.50)  : F1={p1_comb['f1_at_0.50']:.4f} | Acc={p1_comb['acc_at_0.50']:.4f}")
+    print(f"                         Val (τ={p1_comb['val_calibrated_threshold']:.2f}): F1={p1_comb['f1_at_val_thresh']:.4f} | Acc={p1_comb['acc_at_val_thresh']:.4f}")
+    print(f"  c23 (Yüksek Kalite)  : Video-AUC: {p1_c23['auc']:.4f} | EER: {p1_c23['eer']:.4f} | F1@0.50: {p1_c23['f1_at_0.50']:.4f} | F1@Val: {p1_c23['f1_at_val_thresh']:.4f}")
+    print(f"  c40 (Ağır Sıkıştırma): Video-AUC: {p1_c40['auc']:.4f} | EER: {p1_c40['eer']:.4f} | F1@0.50: {p1_c40['f1_at_0.50']:.4f} | F1@Val: {p1_c40['f1_at_val_thresh']:.4f}")
     if p1_pix.get("dice") is not None:
-        print(f"  Piksel Yerelleştirme : Dice Skoru: {p1_pix['dice']:.4f} | IoU: {p1_pix['iou']:.4f}")
+        print(
+            f"  Piksel Yerelleştirme : Dice={p1_pix['dice']:.4f} | IoU={p1_pix['iou']:.4f} | "
+            f"RealMaskMean={p1_pix.get('real_mask_mean_prob')} | RealMaskFP={p1_pix.get('real_mask_fp_pixel_rate')}"
+        )
 
     print("\n--- PROTOKOL 2: Cross-Manipulation (Sıfır-Atış Video-Level) ---")
     for k, v in proto2.items():
         vm = v["video_metrics"]
-        print(f"  {k:<18} : Video-AUC: {vm['auc']:.4f} | EER: {vm['eer']:.4f} | Sabit F1: {vm['f1']:.4f} | Optimal F1: {vm.get('opt_f1', vm['f1']):.4f} (τ={vm.get('optimal_threshold', 0.5):.2f})")
+        cb = v["class_balance"]
+        print(
+            f"  {k:<18} : Video-AUC: {vm['auc']:.4f} | EER: {vm['eer']:.4f} | "
+            f"F1@0.50: {vm['f1_at_0.50']:.4f} | F1@Val(τ={vm['val_calibrated_threshold']:.2f}): {vm['f1_at_val_thresh']:.4f} "
+            f"(real_ratio={cb['real_frame_ratio']:.2f})"
+        )
         c23_vm = v.get("compression_c23", {}).get("video_metrics")
         c40_vm = v.get("compression_c40", {}).get("video_metrics")
         if c23_vm is not None and c40_vm is not None:
             print(f"    ├─ c23 / c40     : c23 Video-AUC={c23_vm['auc']:.4f} (EER={c23_vm['eer']:.4f}) | c40 Video-AUC={c40_vm['auc']:.4f} (EER={c40_vm['eer']:.4f})")
         pix_loc = v.get("pixel_localization")
         if isinstance(pix_loc, dict) and pix_loc.get("dice") is not None:
-            print(f"    └─ Piksel Lok.   : Dice={pix_loc['dice']:.4f} | IoU={pix_loc['iou']:.4f}")
+            print(
+                f"    └─ Piksel Lok.   : Dice={pix_loc['dice']:.4f} | IoU={pix_loc['iou']:.4f} | "
+                f"RealMaskMean={pix_loc.get('real_mask_mean_prob')}"
+            )
 
     print("\n--- PROTOKOL 3: Celeb-DF v2 Cross-Dataset (Sıfır-Atış) ---")
     p3_vid = proto3["video_metrics"]
     p3_frame = proto3["frame_metrics"]
-    print(f"  Celeb-DF Video-Level : Video-AUC: {p3_vid['auc']:.4f} | EER: {p3_vid['eer']:.4f} | Sabit F1: {p3_vid['f1']:.4f} | Optimal F1: {p3_vid.get('opt_f1', p3_vid['f1']):.4f} (τ={p3_vid.get('optimal_threshold', 0.5):.2f})")
-    print(f"  Celeb-DF Frame-Level : Kare-AUC : {p3_frame['auc']:.4f} | EER: {p3_frame['eer']:.4f} | Optimal F1: {p3_frame.get('opt_f1', p3_frame['f1']):.4f}")
+    print(f"  Protokol Durumu      : official_518_test_list={proto3['official_518_test_list']} ({proto3['protocol_status']})")
+    print(f"  Celeb-DF Video-Level : Video-AUC: {p3_vid['auc']:.4f} | EER: {p3_vid['eer']:.4f} | F1@0.50: {p3_vid['f1_at_0.50']:.4f} | F1@Val(τ={p3_vid['val_calibrated_threshold']:.2f}): {p3_vid['f1_at_val_thresh']:.4f}")
+    print(f"  Celeb-DF Frame-Level : Kare-AUC : {p3_frame['auc']:.4f} | EER: {p3_frame['eer']:.4f} | F1@0.50: {p3_frame['f1_at_0.50']:.4f} | F1@Val: {p3_frame['f1_at_val_thresh']:.4f}")
 
     print("\n--- ÇIKARIM HIZI VE GECİKME ---")
     for mode_name, m_res in speed_rep.items():

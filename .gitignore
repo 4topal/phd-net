@@ -10,18 +10,17 @@ build/
 # Datasets and Processed Faces (never track raw video/image frames)
 data/
 datasets/
-outputs/faces_ffpp/
-outputs/faces_celebdf/
-outputs/checkpoints/
+outputs/
 *.mp4
 *.avi
 *.mkv
 *.npy
 *.npz
 
-# Model Weights and Checkpoints (except bundled 228KB face detector)
+# Model Weights and Checkpoints (except bundled 228KB face detector and final weights/phdnet.pt)
 checkpoints/
 *.pt
+!weights/phdnet.pt
 *.pth
 *.ckpt
 *.safetensors
