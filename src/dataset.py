@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-import io
 import json
 import logging
 import math
-import os
 import random
 from collections import defaultdict
 from pathlib import Path
@@ -16,31 +14,9 @@ import torch
 from torch.utils.data import Dataset, Sampler
 
 try:
-    from project_paths import PROJECT_ROOT, get_celebdf_root, get_datasets_root, get_ffpp_root
+    from project_paths import PROJECT_ROOT, get_celebdf_root, get_ffpp_root
 except ImportError:
-    _REPO_ROOT = Path(__file__).resolve().parents[1]
-
-    def get_datasets_root() -> Path:
-        p = os.environ.get("PHD_NET_DATASETS")
-        return Path(p).resolve() if p else _REPO_ROOT / "datasets"
-
-    def get_ffpp_root() -> Path:
-        p = os.environ.get("PHD_NET_FFPP")
-        if p:
-            return Path(p).resolve()
-        cand = get_datasets_root() / "FF_Dataset"
-        return cand if cand.is_dir() else Path("D:/FF_Dataset")
-
-    def get_celebdf_root() -> Path:
-        p = os.environ.get("PHD_NET_CELEBDF")
-        if p:
-            return Path(p).resolve()
-        for cand in [Path("/datasets_celebdf"), get_datasets_root() / "celebdf", get_datasets_root() / "celebdf_v2", Path("D:/celeb-df_v2")]:
-            if cand.is_dir():
-                return cand
-        return get_datasets_root() / "celebdf_v2"
-
-    PROJECT_ROOT = _REPO_ROOT
+    from src.project_paths import PROJECT_ROOT, get_celebdf_root, get_ffpp_root
 
 logger = logging.getLogger("phdnet.dataset")
 DEFAULT_SPLITS_PATH = PROJECT_ROOT / "outputs" / "splits" / "ffpp_splits.json"
@@ -737,7 +713,6 @@ class BalancedBatchSampler(Sampler):
         self,
         dataset: Dataset,
         batch_size: int = 64,
-        drop_last: bool = False,
         seed: int = 42,
     ) -> None:
         super().__init__(None)
@@ -746,7 +721,6 @@ class BalancedBatchSampler(Sampler):
 
         self.dataset = dataset
         self.batch_size = batch_size
-        self.drop_last = drop_last
         self.seed = seed
         self.half_b = batch_size // 2
         self.use_det_sbi = (

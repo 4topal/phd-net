@@ -37,10 +37,6 @@ if [[ -n "${PHD_NET_DATASETS:-}" ]]; then
     if [[ "${DATASETS_HOST}" == "~/"* ]]; then
         DATASETS_HOST="${HOME}/${DATASETS_HOST#\~/}"
     fi
-elif [[ -d "${PROJECT_DIR}/datasets" ]]; then
-    DATASETS_HOST="${PROJECT_DIR}/datasets"
-elif [[ -d "${PROJECT_DIR}/../datasets" ]]; then
-    DATASETS_HOST="${PROJECT_DIR}/../datasets"
 else
     DATASETS_HOST="${PROJECT_DIR}/datasets"
 fi
@@ -64,6 +60,15 @@ if [[ -d "${DATASETS_HOST}" ]]; then
     DATASETS_CONTAINER="/datasets"
 fi
 
+FFPP_HOST=""
+if [[ -n "${PHD_NET_FFPP:-}" ]]; then
+    if [[ ! -d "${PHD_NET_FFPP}" ]]; then
+        echo "PHD_NET_FFPP dizini bulunamadı: ${PHD_NET_FFPP}" >&2
+        exit 2
+    fi
+    FFPP_HOST="${PHD_NET_FFPP}"
+fi
+
 CELEBDF_HOST=""
 if [[ -n "${PHD_NET_CELEBDF:-}" ]]; then
     if [[ ! -d "${PHD_NET_CELEBDF}" ]]; then
@@ -74,6 +79,11 @@ if [[ -n "${PHD_NET_CELEBDF:-}" ]]; then
 fi
 
 EXTRA_ENV_ARGS=()
+if [[ -n "${FFPP_HOST}" && -d "${FFPP_HOST}" ]]; then
+    FFPP_HOST="$(cd "${FFPP_HOST}" && pwd)"
+    MOUNT_ARGS+=(--volume "${FFPP_HOST}:/datasets_ffpp:ro,z")
+    EXTRA_ENV_ARGS+=(--env "PHD_NET_FFPP=/datasets_ffpp")
+fi
 if [[ -n "${CELEBDF_HOST}" && -d "${CELEBDF_HOST}" ]]; then
     CELEBDF_HOST="$(cd "${CELEBDF_HOST}" && pwd)"
     MOUNT_ARGS+=(--volume "${CELEBDF_HOST}:/datasets_celebdf:ro,z")
@@ -87,11 +97,11 @@ fi
 
 exec podman run --rm \
     --shm-size 4g \
-    "${GPU_ARGS[@]}" \
+    ${GPU_ARGS[@]+"${GPU_ARGS[@]}"} \
     "${MOUNT_ARGS[@]}" \
     --workdir /workspace \
     --env PYTHONPATH=/workspace/src:/workspace \
     --env "PHD_NET_DATASETS=${DATASETS_CONTAINER}" \
-    "${EXTRA_ENV_ARGS[@]}" \
+    ${EXTRA_ENV_ARGS[@]+"${EXTRA_ENV_ARGS[@]}"} \
     "${IMAGE}" \
     python3 "$@"

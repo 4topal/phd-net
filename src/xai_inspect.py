@@ -4,13 +4,12 @@ import argparse
 import copy
 import json
 import logging
-import os
 import random
 import sys
 import time
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import cv2
 import matplotlib
@@ -138,16 +137,7 @@ def load_phdnet_checkpoint(
 
     incompatible = model.load_state_dict(state_dict, strict=False)
     missing = list(incompatible.missing_keys)
-    unexpected = [
-        k for k in incompatible.unexpected_keys
-        if not k.startswith("spatial_backbone.stages_3.")
-    ]
-    ignored_stages3 = [
-        k for k in incompatible.unexpected_keys
-        if k.startswith("spatial_backbone.stages_3.")
-    ]
-    if ignored_stages3:
-        logger.info("Ignored %d legacy spatial_backbone.stages_3.* keys.", len(ignored_stages3))
+    unexpected = list(incompatible.unexpected_keys)
     if missing or unexpected:
         raise RuntimeError(
             f"Unexpected checkpoint key mismatch: missing={missing}, unexpected={unexpected}"
@@ -282,17 +272,11 @@ def compute_layercam_and_phda(
     compute_mask: bool = True,
 ) -> Dict[str, Any]:
     captured: Dict[str, torch.Tensor] = {}
-    has_legacy_fuse = hasattr(model.dfsc_14, "fuse")
 
     def pool_hook(_mod: nn.Module, inputs: Tuple[torch.Tensor, ...], _out: torch.Tensor) -> None:
         feat = inputs[0]
         feat.retain_grad()
         captured["fused_14"] = feat
-
-    def dfsc_hook(_mod: nn.Module, inputs: Tuple[torch.Tensor, ...], _out: torch.Tensor) -> None:
-        cat_feat = inputs[0]
-        cat_feat.retain_grad()
-        captured["dfsc_cat"] = cat_feat
 
     def dfsc_spatial_hook(_mod: nn.Module, inputs: Tuple[torch.Tensor, ...], _out: torch.Tensor) -> None:
         f_spatial = inputs[0]
@@ -304,12 +288,11 @@ def compute_layercam_and_phda(
         freq_proj.retain_grad()
         captured["freq_proj"] = freq_proj
 
-    hooks = [model.global_pool.register_forward_hook(pool_hook)]
-    if has_legacy_fuse:
-        hooks.append(model.dfsc_14.fuse[0].register_forward_hook(dfsc_hook))
-    else:
-        hooks.append(model.dfsc_14.register_forward_hook(dfsc_spatial_hook))
-        hooks.append(model.dfsc_14.freq_align.register_forward_hook(dfsc_freq_hook))
+    hooks = [
+        model.global_pool.register_forward_hook(pool_hook),
+        model.dfsc_14.register_forward_hook(dfsc_spatial_hook),
+        model.dfsc_14.freq_align.register_forward_hook(dfsc_freq_hook),
+    ]
 
     try:
         model.zero_grad(set_to_none=True)
@@ -331,16 +314,10 @@ def compute_layercam_and_phda(
         )[0, 0].detach().cpu().numpy()
         cam_224_norm = _minmax_norm(cam_224_raw)
 
-        if has_legacy_fuse:
-            dfsc_act = captured["dfsc_cat"].detach()
-            dfsc_grad = captured["dfsc_cat"].grad
-            a_s, a_f = dfsc_act[:, :100], dfsc_act[:, 100:]
-            g_s, g_f = dfsc_grad[:, :100], dfsc_grad[:, 100:]
-        else:
-            a_s = captured["f_spatial"].detach()
-            g_s = captured["f_spatial"].grad
-            a_f = captured["freq_proj"].detach()
-            g_f = captured["freq_proj"].grad
+        a_s = captured["f_spatial"].detach()
+        g_s = captured["f_spatial"].grad
+        a_f = captured["freq_proj"].detach()
+        g_f = captured["freq_proj"].grad
 
         e_spat = float((g_s * a_s).abs().sum().item())
         e_freq = float((g_f * a_f).abs().sum().item())
@@ -751,17 +728,7 @@ def run_xai_inspection(args: argparse.Namespace) -> Dict[str, Any]:
     if getattr(args, "title_prefix", None):
         title_prefix = str(args.title_prefix)
     else:
-        ckpt_lower = str(Path(args.checkpoint)).lower()
-        if "phase3" in ckpt_lower:
-            title_prefix = "Phase 3 XAI"
-        elif "phase2b" in ckpt_lower:
-            title_prefix = "Phase 2B XAI"
-        elif "phase2" in ckpt_lower:
-            title_prefix = "Phase 2 XAI"
-        elif "phase1" in ckpt_lower:
-            title_prefix = "Phase 1 XAI"
-        else:
-            title_prefix = "PHD-Net XAI"
+        title_prefix = f"PHD-Net XAI ({Path(args.checkpoint).stem})"
 
     p1_rows: List[Dict[str, Any]] = []
     for g in ("ffpp_df_f2f_c23", "ffpp_df_f2f_c40"):
@@ -856,13 +823,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--checkpoint",
         type=str,
-        default="outputs/phase1/checkpoints/best_phdnet_full.pt",
+        default="weights/phdnet.pt",
         help="Path to trained PHD-Net checkpoint.",
     )
     parser.add_argument(
         "--out_dir",
         type=str,
-        default="outputs/phase1/xai",
+        default="outputs/xai",
         help="Output directory for JSON report and visualization panels.",
     )
     parser.add_argument(

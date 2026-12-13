@@ -1,18 +1,9 @@
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Any, Dict
-
 import torch
 import torch.nn as nn
 
-from phasefreq_net import (
-    DEFAULT_BENCHMARK_PATH,
-    collect_environment_info,
-    count_parameters,
-    measure_callable_latency,
-    update_benchmark_json,
-)
+from phasefreq_net import count_parameters
 
 
 class Meso4(nn.Module):
@@ -67,43 +58,8 @@ class Meso4(nn.Module):
         return self.classifier(x)
 
 
-def run_meso4_benchmark(
-    image_size: int = 224,
-    warmup: int = 50,
-    runs: int = 250,
-    json_path: Path = DEFAULT_BENCHMARK_PATH,
-) -> Dict[str, Any]:
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    dtype = torch.float32
-    input_shape = (1, 3, image_size, image_size)
-
-    model = Meso4(image_size=image_size).to(device=device, dtype=dtype).eval()
-    total_params, trainable_params = count_parameters(model)
-
-    orig_256_params, _ = count_parameters(Meso4(image_size=256))
-
-    x = torch.rand(input_shape, device=device, dtype=dtype)
-    metrics = measure_callable_latency(lambda: model(x), device, warmup=warmup, runs=runs)
-
-    meso_report: Dict[str, Any] = {
-        "model_name": "Meso-4 (Afchar et al., WIFS 2018)",
-        "training_status": "EĞİTİLMEMİŞ (Baseline mimari hız ve VRAM analizi doğrulaması)",
-        "input_resolution": f"{image_size}x{image_size}",
-        "parameters": {
-            "total": total_params,
-            "trainable": trainable_params,
-            "paper_256x256_reference_total": orig_256_params,
-        },
-        "model_forward_only": metrics,
-    }
-
-    env_info = collect_environment_info(device, input_shape, dtype, warmup=warmup, runs=runs)
-    update_benchmark_json("meso4", meso_report, env_info, json_path=json_path)
-    return meso_report
-
-
 if __name__ == "__main__":
-    print("=== mesonet.py (Meso-4 Baseline) Model Doğrulama ve Benchmark ===")
+    print("=== mesonet.py (Meso-4 Baseline) Model Doğrulama ===")
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     m_test = Meso4(image_size=224).to(dev)
@@ -112,22 +68,14 @@ if __name__ == "__main__":
     logits = m_test(x_test)
     loss = nn.BCEWithLogitsLoss()(logits, y_test)
     loss.backward()
+    assert m_test.conv1[0].weight.grad is not None, "Meso-4 conv1 gradyan almadı!"
     print(f"[OK] Meso-4 ileri/geri yayılım: çıktı={tuple(logits.shape)} | BCE={loss.item():.4f}")
+
+    total_params, trainable_params = count_parameters(m_test)
+    ref_params, _ = count_parameters(Meso4(image_size=256))
+    print(f"[OK] count_parameters: 224x224={total_params:,} | eğitilebilir={trainable_params:,} | 256x256 referans={ref_params:,}")
+    assert total_params > 0 and trainable_params > 0, "count_parameters pozitif değer döndürmeli!"
+
     del m_test, x_test, logits
     if dev.type == "cuda":
         torch.cuda.empty_cache()
-
-    rep = run_meso4_benchmark(image_size=224, warmup=50, runs=250, json_path=DEFAULT_BENCHMARK_PATH)
-    m = rep["model_forward_only"]
-    p = rep["parameters"]
-    print("\n--- Meso-4 Benchmark Özeti (Batch=1, 224x224, FP32) ---")
-    print(
-        f"Parametre Sayısı        : {p['total']:,} (224x224) | "
-        f"Orijinal 256x256 referans: {p['paper_256x256_reference_total']:,}"
-    )
-    print(
-        f"Model İleri Gecikme     : medyan={m['latency_median_ms']:.3f} ms, "
-        f"p95={m['latency_p95_ms']:.3f} ms | {m['fps_from_median']:.1f} FPS | "
-        f"Tepe VRAM={m['max_memory_allocated_mb']:.2f} MB"
-    )
-    print(f"JSON güncellendi        : {DEFAULT_BENCHMARK_PATH}")

@@ -259,7 +259,7 @@ Kaynak modüller: `src/face_extractor.py`, `src/dataset.py`.
 
 ## 6. Değerlendirme Protokolleri, Deneysel Sonuçlar ve Verimlilik Analizi
 
-Kaynak modüller ve loglar: `src/evaluate.py`, `src/run_compression_experiments.py`, `ablations/00_full_ref/logs/evaluation_report_staged_full.json`, `outputs/_archive_v1/logs/benchmark.json`, `outputs/_archive_v1/logs/her_compression_analysis.json`.
+Kaynak modüller ve loglar: `src/evaluate.py`, `ablations/00_full_ref/logs/evaluation_report_staged_full.json`.
 
 Test sızıntısını önlemek için tüm karar eşikleri FF++ doğrulama (*val*) ayrımı (25,790 kare / 554 video) üzerinde Youden's J istatistiğiyle kalibre edilmiştir ($\tau_{\text{frame}} = 0.6029$, $\tau_{\text{video}} = 0.5440$).
 
@@ -296,14 +296,11 @@ Toplam **9/16 yeni eğitim** tamamlanmış olup, nihai toplu değerlendirme ve X
 
 **Ön Gözlem:** QPC kaldırıldığında (`01_no_qpc`), FF++ içi ikili sınıflandırma korunmasına rağmen piksel yerelleştirme (`0.8783 -> 0.8478`), görülmemiş `FaceShifter` genellemesi (`0.7901 -> 0.7539`) ve `Celeb-DF` aktarımı (`0.8934 -> 0.8826`) belirgin şekilde düşmektedir; bu da QPC'nin sınır hassasiyeti ve alan dışı genelleme açısından kritik rolünü doğrulamaktadır. Öte yandan mevcut aşamada `02_no_lfg`'nin `00_full_ref` ile çok yakın (hatta FF++ `c40` ve `FaceShifter`'da marjinal olarak yüksek) sonuç vermesi, harmonik dalın katkısının tamamlanan ancak henüz değerlendirilmemiş diğer ablasyonlarla (`03_classical_freq`, `04_no_dfsc`) ve bekleyen sıkıştırma/bozulma deneyleriyle (`13_no_her`, `18_crf_robustness`, `19b`) birlikte incelenmesini gerektirmektedir.
 
-### 6.3. GPU Çıkarım Gecikmesi ve HER Sıkıştırma Proxy Analizi
+### 6.3. GPU Çıkarım Gecikmesi
 
 - **PHD-Net (`phdnet_2.3`, `1.51M`) Çıkarım Hızı (`evaluation_report_staged_full.json`, RTX 5080 Laptop GPU, FP32, Batch=1, 224×224):**
   - `fast_detection_no_mask`: **7.33 ms** medyan (`8.65 ms` ort., `12.99 ms` p95, **136.4 FPS**).
   - `forensic_localization_with_mask`: **7.36 ms** medyan (`8.05 ms` ort., `13.62 ms` p95, **135.9 FPS**).
-- **Meso-4 Baseline Referans Hızı (`outputs/_archive_v1/logs/benchmark.json`):** `0.285 ms` medyan (**3512.8 FPS**, `20.88 MB` tepe VRAM).
-- **HER CRF Sıkıştırma Proxy Deneyi (`outputs/_archive_v1/logs/her_compression_analysis.json`):**
-  - FF++ C23 kaynaklı 5'er video (`original`, `Deepfakes`, `Face2Face`) `libx264` ile CRF `{0, 18, 23, 32, 40}` seviyelerinde yeniden kodlandığında, CRF `{0, 23, 40}` arası Değişim Katsayısı (*CV%*) `original` için **%7.321** (ham `mid_energy` CV %12.346'ya kıyasla) ve `Deepfakes` için **%6.300** (ham `mid_energy` CV %11.185'e kıyasla) ölçülmüştür.
 
 ---
 

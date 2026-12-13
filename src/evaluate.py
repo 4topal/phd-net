@@ -4,11 +4,8 @@ import argparse
 import inspect
 import json
 import logging
-import math
 import os
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
-import random
-import sys
 import time
 from collections import defaultdict
 from pathlib import Path
@@ -35,13 +32,10 @@ from train import (
 from dataset import (
     DeepfakeFaceDataset,
     SyntheticSmokeDataset,
-    build_or_load_ffpp_splits,
     check_celebdf_official_status,
     parse_celebdf_test_list,
 )
-from mesonet import Meso4
-from phasefreq_net import PHDNet
-from project_paths import PROJECT_ROOT, get_celebdf_root, get_ffpp_root
+from project_paths import PROJECT_ROOT
 
 logging.basicConfig(
     level=logging.INFO,
@@ -763,18 +757,11 @@ def run_full_evaluation(args: argparse.Namespace) -> Dict[str, Any]:
         incompatible = model.load_state_dict(state_dict, strict=False)
         unexpected = list(incompatible.unexpected_keys)
         missing = list(incompatible.missing_keys)
-        legacy_stages3 = [k for k in unexpected if k.startswith("spatial_backbone.stages_3.")]
-        other_unexpected = [k for k in unexpected if not k.startswith("spatial_backbone.stages_3.")]
-        if legacy_stages3:
-            logger.info(
-                "Eski checkpoint'teki kullanılmayan %d adet spatial_backbone.stages_3.* anahtarı yoksayıldı.",
-                len(legacy_stages3),
-            )
-        if missing or other_unexpected:
+        if missing or unexpected:
             logger.warning(
                 "Checkpoint yüklenirken anahtar uyumsuzluğu — missing_keys=%s, unexpected_keys=%s",
                 missing,
-                other_unexpected,
+                unexpected,
             )
     else:
         logger.info("Kontrol noktası verilmedi veya bulunamadı, model rastgele ağırlıklarla başlatılıyor (smoke_test=%s)", args.smoke_test)
@@ -953,8 +940,6 @@ def parse_args(raw_args: Optional[List[str]] = None) -> argparse.Namespace:
                         help="Kırpılmış yüzler veri kök dizini")
     parser.add_argument("--manifest_path", type=str, default=None,
                         help="Önceden üretilmiş manifest.json yolu")
-    parser.add_argument("--ffpp_root", type=str, default=None,
-                        help="FF++ veri seti kök dizini")
     parser.add_argument("--celebdf_root", type=str, default=None,
                         help="Celeb-DF v2 veri seti kök dizini")
     parser.add_argument("--celebdf_test_list", type=str, default=None,
@@ -972,8 +957,6 @@ def parse_args(raw_args: Optional[List[str]] = None) -> argparse.Namespace:
                         help="Çıktı JSON raporunun kaydedileceği dosya yolu")
     parser.add_argument("--output_roc", type=str, default=None,
                         help="Video ROC eğrisi verisinin (.npz) kaydedileceği dosya yolu")
-    parser.add_argument("--seed", type=int, default=42,
-                        help="Rastgelelik tohumu")
 
     return parser.parse_args(raw_args)
 

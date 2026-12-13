@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import math
-import time
 from typing import Dict, Tuple
 
-import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -406,15 +404,6 @@ class PhaseAttentionGate(nn.Module):
         attn_mask = self.encoder(qpc_resized)
         gated_feat = spatial_feat * (1.0 + self.alpha * attn_mask)
         return gated_feat, attn_mask
-
-
-def compute_qpc_numpy(rgb_uint8: np.ndarray, device: str = "cpu") -> Tuple[np.ndarray, np.ndarray]:
-    tensor = torch.from_numpy(rgb_uint8).permute(2, 0, 1).unsqueeze(0).float().div(255.0).to(device)
-    mono_mod = MonochromePhaseCongruency().to(device)
-    qpc_mod = QuaternionPhaseCongruency().to(device)
-    mono = mono_mod(tensor).squeeze(0).squeeze(0).cpu().numpy()
-    qpc = qpc_mod(tensor).squeeze(0).permute(1, 2, 0).cpu().numpy()
-    return mono, qpc
 
 
 if __name__ == "__main__":

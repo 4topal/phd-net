@@ -8,7 +8,6 @@ import math
 import os
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 import random
-import sys
 import time
 from collections import defaultdict
 from pathlib import Path
@@ -19,40 +18,7 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
 
-try:
-    from sklearn.metrics import accuracy_score, average_precision_score, f1_score, roc_auc_score, roc_curve
-except ImportError:
-    def roc_curve(y_true: np.ndarray, y_score: np.ndarray, pos_label: int = 1) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-        thresholds = np.sort(np.unique(y_score))[::-1]
-        tpr, fpr = [0.0], [0.0]
-        n_pos = np.sum(y_true == pos_label)
-        n_neg = np.sum(y_true != pos_label)
-        if n_pos == 0 or n_neg == 0:
-            return np.array([0.0, 1.0]), np.array([0.0, 1.0]), np.array([1.0, 0.0])
-        for t in thresholds:
-            preds = (y_score >= t).astype(int)
-            tp = np.sum((preds == 1) & (y_true == pos_label))
-            fp = np.sum((preds == 1) & (y_true != pos_label))
-            tpr.append(tp / n_pos)
-            fpr.append(fp / n_neg)
-        return np.array(fpr), np.array(tpr), np.array([thresholds[0] + 1.0] + list(thresholds))
-
-    def roc_auc_score(y_true: np.ndarray, y_score: np.ndarray) -> float:
-        fpr, tpr, _ = roc_curve(y_true, y_score)
-        return float(np.trapz(tpr, fpr))
-
-    def average_precision_score(y_true: np.ndarray, y_score: np.ndarray) -> float:
-        return roc_auc_score(y_true, y_score)
-
-    def f1_score(y_true: np.ndarray, y_pred: np.ndarray, zero_division: int = 0) -> float:
-        tp = np.sum((y_pred == 1) & (y_true == 1))
-        fp = np.sum((y_pred == 1) & (y_true == 0))
-        fn = np.sum((y_pred == 0) & (y_true == 1))
-        denom = 2 * tp + fp + fn
-        return float(2 * tp / denom) if denom > 0 else float(zero_division)
-
-    def accuracy_score(y_true: np.ndarray, y_pred: np.ndarray) -> float:
-        return float(np.mean(y_true == y_pred))
+from sklearn.metrics import accuracy_score, average_precision_score, f1_score, roc_auc_score, roc_curve
 
 try:
     from dataset import (
@@ -63,7 +29,7 @@ try:
     )
     from mesonet import Meso4
     from phasefreq_net import PHDNet, PHDNetMultiTaskLoss
-    from project_paths import PROJECT_ROOT, get_ffpp_root
+    from project_paths import PROJECT_ROOT
 except ImportError:
     from src.dataset import (
         BalancedBatchSampler,
@@ -73,7 +39,7 @@ except ImportError:
     )
     from src.mesonet import Meso4
     from src.phasefreq_net import PHDNet, PHDNetMultiTaskLoss
-    from src.project_paths import PROJECT_ROOT, get_ffpp_root
+    from src.project_paths import PROJECT_ROOT
 
 logging.basicConfig(
     level=logging.INFO,
@@ -961,20 +927,10 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
         logger.info("Kontrol noktası yükleniyor (resume): %s", resume_target)
         ckpt_data = torch.load(resume_target, map_location=device)
         incompatible = model.load_state_dict(ckpt_data["model_state_dict"], strict=False)
-        legacy_stages3 = [
-            k for k in incompatible.unexpected_keys
-            if k.startswith("spatial_backbone.stages_3.")
-        ]
-        unexpected_non_legacy = [
-            k for k in incompatible.unexpected_keys
-            if not k.startswith("spatial_backbone.stages_3.")
-        ]
-        if legacy_stages3:
-            logger.info("Eski checkpoint'ten %d adet `spatial_backbone.stages_3.*` anahtarı yoksayıldı.", len(legacy_stages3))
-        if incompatible.missing_keys or unexpected_non_legacy:
+        if incompatible.missing_keys or incompatible.unexpected_keys:
             logger.warning(
                 "Checkpoint yükleme uyumsuzluğu | missing=%s | unexpected=%s",
-                incompatible.missing_keys, unexpected_non_legacy,
+                incompatible.missing_keys, incompatible.unexpected_keys,
             )
 
         if ema is not None:

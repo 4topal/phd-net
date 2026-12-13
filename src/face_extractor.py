@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
-from project_paths import get_celebdf_root, get_datasets_root, get_ffpp_root
+from project_paths import get_celebdf_root, get_ffpp_root
 
 KOD_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_YUNET_PATH = KOD_ROOT / "models" / "face_detection_yunet_2023mar.onnx"
@@ -662,57 +662,83 @@ class SCRFDFaceExtractor:
 
         return results
 
-    def detect_primary_face(
+    def process_video(
         self,
-        frame_bgr: np.ndarray,
-        mask_frame_gray: Optional[np.ndarray] = None,
-        prev_face_center: Optional[Tuple[float, float]] = None,
-    ) -> Optional[Tuple[Tuple[float, float, float, float], float, Optional[np.ndarray]]]:
-        faces = self.detect_all_faces(frame_bgr)
-        return select_primary_face(
-            faces,
-            mask_frame_gray=mask_frame_gray,
-            prev_face_center=prev_face_center,
-            frame_shape=frame_bgr.shape[:2],
-        )
+        video_path: Path,
+        output_dir: Path,
+        frame_interval: int = 30,
+        margin_ratio: Optional[float] = None,
+        target_size: Optional[int] = None,
+        max_frames_per_video: Optional[int] = None,
+    ) -> VideoExtractionStats:
+        cap = cv2.VideoCapture(str(video_path))
+        if not cap.isOpened():
+            logger.warning("Video acilamadi: %s", video_path)
+            return VideoExtractionStats(
+                video_path=str(video_path),
+                total_video_frames=0,
+                sampled_frames=0,
+                saved_faces=0,
+                missed_frames=0,
+            )
 
-    def extract_face_crop(
-        self,
-        frame_bgr: np.ndarray,
-        mask_frame_gray: Optional[np.ndarray] = None,
-        prev_face_center: Optional[Tuple[float, float]] = None,
-    ) -> Tuple[Optional[np.ndarray], Optional[np.ndarray], Optional[Tuple[float, float]]]:
-        selected = self.detect_primary_face(
-            frame_bgr,
-            mask_frame_gray=mask_frame_gray,
-            prev_face_center=prev_face_center,
-        )
-        if selected is None:
-            return None, None, prev_face_center
+        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        output_dir.mkdir(parents=True, exist_ok=True)
+        margin = self.margin_ratio if margin_ratio is None else margin_ratio
+        t_size = self.target_size if target_size is None else target_size
 
-        bbox, score, kps = selected
-        crop_box = compute_crop_box(
-            frame_bgr.shape[:2],
-            bbox,
-            margin_ratio=self.margin_ratio,
-            square_box=True,
-            landmarks_5pt=kps,
-        )
-        x1, y1, x2, y2 = crop_box
-        crop = frame_bgr[y1:y2, x1:x2]
-        interp = (
-            cv2.INTER_AREA
-            if (crop.shape[0] > self.target_size or crop.shape[1] > self.target_size)
-            else cv2.INTER_LINEAR
-        )
-        face_img = cv2.resize(crop, (self.target_size, self.target_size), interpolation=interp)
+        frame_idx = 0
+        sampled = 0
+        saved = 0
+        missed = 0
+        missed_indices: List[int] = []
+        prev_center: Optional[Tuple[float, float]] = None
 
-        mask_img = None
-        if mask_frame_gray is not None:
-            mask_img = crop_mask_with_box(mask_frame_gray, crop_box, target_size=self.target_size)
+        while True:
+            ret, frame_bgr = cap.read()
+            if not ret:
+                break
 
-        new_center = (bbox[0] + 0.5 * bbox[2], bbox[1] + 0.5 * bbox[3])
-        return face_img, mask_img, new_center
+            if frame_idx % frame_interval == 0:
+                sampled += 1
+                faces = self.detect_all_faces(frame_bgr)
+                selected = select_primary_face(
+                    faces,
+                    prev_face_center=prev_center,
+                    frame_shape=frame_bgr.shape[:2],
+                )
+                if selected is not None:
+                    bbox, score, kps = selected
+                    crop = crop_face_with_margin(
+                        frame_bgr,
+                        bbox,
+                        margin_ratio=margin,
+                        target_size=t_size,
+                        square_box=True,
+                        landmarks_5pt=kps,
+                    )
+                    out_file = output_dir / f"frame_{frame_idx:05d}.png"
+                    cv2.imwrite(str(out_file), crop)
+                    saved += 1
+                    prev_center = (bbox[0] + 0.5 * bbox[2], bbox[1] + 0.5 * bbox[3])
+                else:
+                    missed += 1
+                    missed_indices.append(frame_idx)
+
+                if max_frames_per_video is not None and sampled >= max_frames_per_video:
+                    break
+
+            frame_idx += 1
+
+        cap.release()
+        return VideoExtractionStats(
+            video_path=str(video_path),
+            total_video_frames=max(total_frames, frame_idx),
+            sampled_frames=sampled,
+            saved_faces=saved,
+            missed_frames=missed,
+            missed_frame_indices=missed_indices,
+        )
 
 
 def collect_videos(data_dir: Path, max_videos: Optional[int] = None) -> List[Path]:
@@ -804,8 +830,8 @@ def run_extraction(
         rel_parent = vid.parent.relative_to(data_dir) if data_dir.is_dir() else Path(".")
         vid_out_dir = output_dir / rel_parent / vid.stem
         stats = extractor.process_video(
-            video_path=vid,
-            video_output_dir=vid_out_dir,
+            vid,
+            vid_out_dir,
             frame_interval=frame_interval,
         )
         per_video_stats.append(stats)
@@ -1005,7 +1031,6 @@ def run_dataset_extraction(
     output_dir: Path = KOD_ROOT / "data" / "processed_faces",
     max_videos_per_category: Optional[int] = None,
     compressions: Sequence[str] = ("c23", "c40"),
-    only_test_list: bool = True,
     manifest_path: Optional[Path] = None,
     num_workers: int = 16,
     overwrite_existing: bool = False,
@@ -1162,7 +1187,7 @@ def run_dataset_extraction(
 
     elif dataset_mode.lower() == "celebdf":
         celebdf_root = get_celebdf_root()
-        logger.info("Celeb-DF v2 Cikarimi: root=%s (only_test_list=%s)", celebdf_root, only_test_list)
+        logger.info("Celeb-DF v2 Cikarimi: root=%s", celebdf_root)
         test_entries = parse_celebdf_test_list(celebdf_root=celebdf_root)
         if max_videos_per_category is not None:
             test_entries = test_entries[:max_videos_per_category]
@@ -1276,7 +1301,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--score_threshold", type=float, default=0.50, help="Guven esigi.")
     parser.add_argument("--model_path", type=Path, default=None, help="Ozel model dosya yolu.")
     parser.add_argument("--log_path", type=Path, default=DEFAULT_LOG_PATH, help="JSON log dosya yolu.")
-    parser.add_argument("--only_test_list", action="store_true", default=True, help="Celeb-DF icin sadece test listesindekileri cikar.")
     parser.add_argument("--compressions", nargs="+", default=["c23", "c40"], help="FF++ sikistirma seviyeleri.")
     parser.add_argument("--num_workers", type=int, default=16, help="Paralel video cikarim is parcacigi sayisi.")
     parser.add_argument(
@@ -1289,8 +1313,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 
 if __name__ == "__main__":
-    import sys
-
     parser = build_arg_parser()
     args = parser.parse_args()
 
@@ -1301,7 +1323,6 @@ if __name__ == "__main__":
             output_dir=args.output_dir,
             max_videos_per_category=args.max_videos,
             compressions=args.compressions,
-            only_test_list=args.only_test_list,
             num_workers=args.num_workers,
             overwrite_existing=args.overwrite,
         )

@@ -92,17 +92,22 @@ $env:PYTHONPATH="src"; python src/evaluate.py --smoke_test --model phdnet --abla
 
 ## Veri Seti Yapısı
 
-Veri setleri depoya dahil edilmez. Varsayılan olarak proje kökündeki `datasets/` klasörü konteyner içinde `/datasets` yoluna salt-okunur (`:ro`) bağlanır. Farklı bir konum kullanmak için `PHD_NET_DATASETS` (ve Celeb-DF ayrı bir diskteyse `PHD_NET_CELEBDF`) ortam değişkenlerini ayarlayabilirsiniz:
+Veri setleri depoya dahil edilmez. Varsayılan olarak proje kökündeki `datasets/` klasörü konteyner içinde `/datasets` yoluna salt-okunur (`:ro`) bağlanır. Farklı konumlar için aşağıdaki ortam değişkenleri kullanılabilir:
+
+- `PHD_NET_DATASETS`: Tüm veri setlerinin kök dizini (varsayılan: `<repo>/datasets`).
+- `PHD_NET_FFPP`: FaceForensics++ veri seti kök dizini (tanımlıysa konteyner içinde `/datasets_ffpp` yoluna bağlanır).
+- `PHD_NET_CELEBDF`: Celeb-DF v2 veri seti kök dizini (tanımlıysa konteyner içinde `/datasets_celebdf` yoluna bağlanır).
 
 ```text
 datasets/
-├── ffpp/                         # FaceForensics++ (original, Deepfakes, Face2Face, FaceSwap, NeuralTextures, FaceShifter, DeepFakeDetection, actors)
+├── FF_Dataset/                   # FaceForensics++ (original, Deepfakes, Face2Face, FaceSwap, NeuralTextures, FaceShifter, DeepFakeDetection, actors)
 └── celebdf_v2/                   # Celeb-real, YouTube-real, Celeb-synthesis, List_of_testing_videos.txt
 ```
 
 ```powershell
 # Örnek: Windows'ta harici veri dizinleri tanımlama
 $env:PHD_NET_DATASETS="E:\datasets"
+$env:PHD_NET_FFPP="E:\FF_Dataset"
 $env:PHD_NET_CELEBDF="E:\celeb-df_v2"
 ```
 
@@ -144,12 +149,6 @@ $env:PHD_NET_CELEBDF="E:\celeb-df_v2"
   --title_prefix "PHD-Net XAI"
 ```
 
-### 4. Sıkıştırma Dayanıklılığı Deneyleri
-```sh
-./reencode_crf_clips.sh
-./run.sh src/run_compression_experiments.py
-```
-
 ---
 
 ## Modüller ve Depo Yapısı
@@ -165,7 +164,7 @@ $env:PHD_NET_CELEBDF="E:\celeb-df_v2"
 | `src/xai_inspect.py` | LayerCAM, PHDA Jacobian ayrıştırma, DCT bant nedenselliği ve Adebayo testi |
 | `src/face_extractor.py` | SCRFD / YuNet yüz tespiti, çoklu-yüz koruması ve `224×224` kırpma |
 | `src/mesonet.py` / `src/frequency_extractor.py` | Meso-4 ve klasik FFT+DCT kıyaslama modülleri |
-| `src/run_compression_experiments.py` / `src/plot_figures.py` | H.264 CRF sıkıştırma analizleri ve görselleştirme |
+| `src/plot_figures.py` | Eğitim eğrileri, ROC, QPC–HER dağılımı ve ablasyon karşılaştırma grafikleri |
 
 ```text
 .
@@ -173,7 +172,6 @@ $env:PHD_NET_CELEBDF="E:\celeb-df_v2"
 ├── README.md                             # Proje dokümantasyonu
 ├── requirements.txt                      # Çalışma zamanı Python bağımlılıkları
 ├── run.ps1 / run.sh                      # Windows / Linux Podman çalıştırıcıları
-├── reencode_crf_clips.sh                 # H.264 CRF yeniden kodlama betiği
 ├── models/
 │   └── face_detection_yunet_2023mar.onnx # YuNet yüz tespit modeli
 ├── weights/

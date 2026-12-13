@@ -8,16 +8,14 @@ os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 import random
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
-import torch.nn as nn
 from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
-from sklearn.metrics import roc_curve, roc_auc_score
 
 try:
     from phase_congruency import QuaternionPhaseCongruency
@@ -198,7 +196,6 @@ def plot_training_curves(
 
 
 def plot_all_roc_curves(
-    eval_report_path: Optional[Path] = None,
     output_path: Optional[Path] = None,
     roc_data_path: Optional[Path] = None,
 ) -> None:
@@ -673,7 +670,6 @@ if __name__ == "__main__":
         )
 
         plot_all_roc_curves(
-            eval_report_path=logs_dir / "evaluation_report_full.json" if (logs_dir / "evaluation_report_full.json").is_file() else logs_dir / "evaluation_report.json",
             output_path=figures_dir / "roc_curves.png",
             roc_data_path=logs_dir / "roc_data_phdnet_full.npz",
         )

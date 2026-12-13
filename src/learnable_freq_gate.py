@@ -105,13 +105,11 @@ class HarmonicEnergyRatio(nn.Module):
         high_energy = (abs_dct * high_m).sum(dim=(-2, -1))
 
         her_map = torch.log1p(mid_energy) - torch.log1p(low_energy)
-        her_channel = torch.log1p(mid_energy.sum(dim=(-2, -1))) - torch.log1p(low_energy.sum(dim=(-2, -1)))
         her_global = torch.log1p(mid_energy.sum(dim=(1, 2, 3))) - torch.log1p(low_energy.sum(dim=(1, 2, 3)))
         mean_abs_spectrum = abs_dct.mean(dim=(2, 3))
 
         return {
             "her_map": her_map,
-            "her_channel": her_channel,
             "her_global": her_global,
             "low_energy": low_energy,
             "mid_energy": mid_energy,
@@ -171,13 +169,16 @@ class LearnableFreqGate(nn.Module):
             nn.BatchNorm2d(out_channels_28),
         )
 
-        self.her_spatial_gate = nn.Sequential(
-            nn.Conv2d(in_channels * 2, out_channels_28 // 2, kernel_size=3, padding=1, bias=False),
-            nn.BatchNorm2d(out_channels_28 // 2),
-            nn.SiLU(inplace=True),
-            nn.Conv2d(out_channels_28 // 2, out_channels_28, kernel_size=1, bias=True),
-            nn.Sigmoid(),
-        )
+        if disable_her:
+            self.her_spatial_gate = None
+        else:
+            self.her_spatial_gate = nn.Sequential(
+                nn.Conv2d(in_channels * 2, out_channels_28 // 2, kernel_size=3, padding=1, bias=False),
+                nn.BatchNorm2d(out_channels_28 // 2),
+                nn.SiLU(inplace=True),
+                nn.Conv2d(out_channels_28 // 2, out_channels_28, kernel_size=1, bias=True),
+                nn.Sigmoid(),
+            )
 
         self.down_14 = nn.Sequential(
             nn.Conv2d(
@@ -258,7 +259,7 @@ class LearnableFreqGate(nn.Module):
 
         raw_in = torch.cat([flat_dct, band_stack], dim=1)
         feat_28_base = self.proj_28(raw_in)
-        if self.disable_her:
+        if self.disable_her or self.her_spatial_gate is None:
             feat_28 = F.silu(feat_28_base)
         else:
             her_attn = self.her_spatial_gate(torch.cat([her_map, high_to_low], dim=1))

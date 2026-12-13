@@ -34,13 +34,8 @@ if (-not (Get-Command podman -ErrorAction SilentlyContinue)) {
 }
 
 $ProjectDatasets = Join-Path $ProjectDir 'datasets'
-$LegacyDatasets = Join-Path (Split-Path $ProjectDir -Parent) 'datasets'
 if ($env:PHD_NET_DATASETS) {
     $DatasetsHost = $env:PHD_NET_DATASETS
-} elseif (Test-Path -LiteralPath $ProjectDatasets -PathType Container) {
-    $DatasetsHost = $ProjectDatasets
-} elseif (Test-Path -LiteralPath $LegacyDatasets -PathType Container) {
-    $DatasetsHost = $LegacyDatasets
 } else {
     $DatasetsHost = $ProjectDatasets
 }
@@ -76,6 +71,20 @@ if (Test-Path -LiteralPath $DatasetsHost -PathType Container) {
     $DatasetsContainer = '/workspace/datasets'
 }
 $PodmanArgs += @('--env', "PHD_NET_DATASETS=$DatasetsContainer")
+
+$FfppHost = $null
+if ($env:PHD_NET_FFPP) {
+    if (-not (Test-Path -LiteralPath $env:PHD_NET_FFPP -PathType Container)) {
+        throw "PHD_NET_FFPP dizini bulunamadı: $($env:PHD_NET_FFPP)"
+    }
+    $FfppHost = $env:PHD_NET_FFPP
+}
+
+if ($FfppHost -and (Test-Path -LiteralPath $FfppHost -PathType Container)) {
+    $FfppResolved = (Resolve-Path -LiteralPath $FfppHost).ProviderPath
+    $PodmanArgs += @('--volume', "${FfppResolved}:/datasets_ffpp:ro")
+    $PodmanArgs += @('--env', 'PHD_NET_FFPP=/datasets_ffpp')
+}
 
 $CelebdfHost = $null
 if ($env:PHD_NET_CELEBDF) {

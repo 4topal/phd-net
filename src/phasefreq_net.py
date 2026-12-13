@@ -1,14 +1,8 @@
 from __future__ import annotations
 
-import json
 import logging
-import platform
-import time
-from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
-import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -34,54 +28,6 @@ except ImportError:
     from src.phase_congruency import MonochromePhaseCongruency, PhaseAttentionGate, QuaternionPhaseCongruency
 
 logger = logging.getLogger("phdnet")
-KOD_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_BENCHMARK_PATH = KOD_ROOT / "outputs" / "logs" / "benchmark.json"
-
-
-class MultiScaleDWBlock(nn.Module):
-
-    def __init__(self, dim: int, expand_ratio: float = 3.0) -> None:
-        super().__init__()
-        hidden = int(round(dim * expand_ratio))
-        half = dim // 2
-        rem = dim - half
-
-        self.dw_3x3 = nn.Conv2d(half, half, kernel_size=3, padding=1, groups=half, bias=False)
-        self.dw_5x5 = nn.Conv2d(rem, rem, kernel_size=5, padding=2, groups=rem, bias=False)
-        self.bn_dw = nn.BatchNorm2d(dim)
-
-        self.pw_expand = nn.Conv2d(dim, hidden, kernel_size=1, bias=False)
-        self.bn_exp = nn.BatchNorm2d(hidden)
-        self.act = nn.SiLU(inplace=True)
-        self.pw_proj = nn.Conv2d(hidden, dim, kernel_size=1, bias=False)
-        self.bn_proj = nn.BatchNorm2d(dim)
-        self._half = half
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        x1, x2 = x[:, : self._half], x[:, self._half :]
-        dw = torch.cat([self.dw_3x3(x1), self.dw_5x5(x2)], dim=1)
-        dw = self.bn_dw(dw)
-        out = self.pw_expand(dw)
-        out = self.act(self.bn_exp(out))
-        out = self.bn_proj(self.pw_proj(out))
-        return x + out
-
-
-class DownsampleStage(nn.Module):
-
-    def __init__(self, in_dim: int, out_dim: int, depth: int, expand_ratio: float = 3.0) -> None:
-        super().__init__()
-        self.down = nn.Sequential(
-            nn.Conv2d(in_dim, out_dim, kernel_size=3, stride=2, padding=1, bias=False),
-            nn.BatchNorm2d(out_dim),
-            nn.SiLU(inplace=True),
-        )
-        self.blocks = nn.Sequential(
-            *[MultiScaleDWBlock(out_dim, expand_ratio=expand_ratio) for _ in range(depth)]
-        )
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.blocks(self.down(x))
 
 
 class DynamicFreqSpatialCalibration(nn.Module):
@@ -177,11 +123,14 @@ class LocalizationHead(nn.Module):
             nn.BatchNorm2d(24),
             nn.SiLU(inplace=True),
         )
-        self.edge_guide = nn.Sequential(
-            nn.Conv2d(3, 24, kernel_size=3, padding=1, bias=False),
-            nn.BatchNorm2d(24),
-            nn.Sigmoid(),
-        )
+        if use_edge_guide:
+            self.edge_guide = nn.Sequential(
+                nn.Conv2d(3, 24, kernel_size=3, padding=1, bias=False),
+                nn.BatchNorm2d(24),
+                nn.Sigmoid(),
+            )
+        else:
+            self.edge_guide = None
         self.final_conv = nn.Conv2d(24, 1, kernel_size=1, bias=True)
 
     def forward(
@@ -191,7 +140,6 @@ class LocalizationHead(nn.Module):
         out_hw: Tuple[int, int],
         s_56_gated: Optional[torch.Tensor] = None,
         qpc_map: Optional[torch.Tensor] = None,
-        phase_attn: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
         x = F.interpolate(self.up_14_to_28(fused_14), size=fused_28.shape[-2:], mode="bilinear", align_corners=False)
         x = self.fuse_28(torch.cat([x, fused_28], dim=1))
@@ -204,7 +152,7 @@ class LocalizationHead(nn.Module):
         x = self.decode_56(torch.cat([x, s56], dim=1))
         x = F.interpolate(x, scale_factor=2.0, mode="bilinear", align_corners=False)
         feat_112 = self.decode_112(x)
-        if self.use_edge_guide and qpc_map is not None:
+        if self.use_edge_guide and self.edge_guide is not None and qpc_map is not None:
             qpc_112 = F.adaptive_max_pool2d(qpc_map, feat_112.shape[-2:])
             feat_112 = feat_112 * (1.0 + self.edge_guide(qpc_112))
         logits_112 = self.final_conv(feat_112)
@@ -230,8 +178,6 @@ class PHDNetPreprocessor(nn.Module):
 
 class PHDNet(nn.Module):
 
-    localization_head_status: str = "REQUIRES_GROUND_TRUTH_MASKS"
-
     def __init__(
         self,
         embed_dim: int = 128,
@@ -239,16 +185,11 @@ class PHDNet(nn.Module):
         mid_max: int = 8,
         ablation_mode: str = "full",
         use_pretrained_backbone: bool = True,
-        pretrained: Optional[bool] = None,
         drop_path_rate: float = 0.1,
         dropout: float = 0.2,
         freq_drop_prob: float = 0.20,
         disable_her: bool = False,
         disable_edge_guide: bool = False,
-        stem_dim: Optional[int] = None,
-        stage_dims: Optional[Tuple[int, int, int]] = None,
-        stage_depths: Optional[Tuple[int, int, int]] = None,
-        expand_ratio: Optional[float] = None,
     ) -> None:
         super().__init__()
         valid_modes = {"full", "no_qpc", "no_lfg", "no_dfsc", "classical_freq", "no_ccm", "monochrome_pc"}
@@ -256,9 +197,6 @@ class PHDNet(nn.Module):
             raise ValueError(f"Geçersiz ablation_mode: {ablation_mode}. Desteklenenler: {valid_modes}")
         self.ablation_mode = ablation_mode
         self.preprocessor = PHDNetPreprocessor(use_monochrome_pc=(ablation_mode == "monochrome_pc"))
-
-        if pretrained is not None:
-            use_pretrained_backbone = pretrained
 
         self.register_buffer(
             "imagenet_mean",
@@ -405,14 +343,13 @@ class PHDNet(nn.Module):
 
             if self.ablation_mode == "no_qpc" or self.phase_gate is None:
                 s_56_gated = s_56
-                phase_attn = None
             else:
                 qpc_56 = (
                     F.adaptive_max_pool2d(qpc_map, (56, 56))
                     if qpc_map.shape[-2:] != (56, 56)
                     else qpc_map
                 )
-                s_56_gated, phase_attn = self.phase_gate(s_56, qpc_56)
+                s_56_gated, _ = self.phase_gate(s_56, qpc_56)
 
             s_28 = self.spatial_backbone.stages_1(s_56_gated)
             s_14 = self.spatial_backbone.stages_2(s_28)
@@ -425,10 +362,9 @@ class PHDNet(nn.Module):
                     if qpc_map.shape[-2:] != (56, 56)
                     else qpc_map
                 )
-                s_56_gated, phase_attn = self.phase_gate(s_56, qpc_56)
+                s_56_gated, _ = self.phase_gate(s_56, qpc_56)
             else:
                 s_56_gated = s_56
-                phase_attn = None
 
         b = rgb.shape[0]
         if self.ablation_mode == "no_lfg":
@@ -460,7 +396,6 @@ class PHDNet(nn.Module):
                 out_hw=rgb.shape[-2:],
                 s_56_gated=s_56_gated,
                 qpc_map=(qpc_map if self.ablation_mode != "no_qpc" else None),
-                phase_attn=phase_attn,
             )
         else:
             mask_logits = None
@@ -470,7 +405,6 @@ class PHDNet(nn.Module):
             "embedding": z_ccm,
             "mask_logits": mask_logits,
             "her_global": her_stats["her_global"],
-            "phase_attention": phase_attn,
             "fused_14": fused_14,
             "pooled": pooled,
         }
@@ -730,7 +664,6 @@ class PHDNetMultiTaskLoss(nn.Module):
             "bce_loss": bce_val,
             "ccm_loss": ccm_val,
             "dice_loss": dice_val,
-            "loc_loss": dice_val,
             "dice_evaluated": dice_eval,
             "rrr_loss": rrr_val,
             "weak_mask_loss": weak_val,
@@ -743,212 +676,8 @@ def count_parameters(model: nn.Module) -> Tuple[int, int]:
     return total, trainable
 
 
-def collect_environment_info(
-    device: torch.device,
-    input_shape: Tuple[int, int, int, int],
-    dtype: torch.dtype,
-    warmup: int,
-    runs: int,
-) -> Dict[str, Any]:
-    gpu_name = torch.cuda.get_device_name(device) if device.type == "cuda" else "CPU"
-    total_vram_mb = (
-        round(torch.cuda.get_device_properties(device).total_memory / (1024**2), 2)
-        if device.type == "cuda"
-        else 0.0
-    )
-    return {
-        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
-        "platform": platform.platform(),
-        "python_version": platform.python_version(),
-        "torch_version": torch.__version__,
-        "cuda_runtime_version": torch.version.cuda,
-        "cudnn_version": torch.backends.cudnn.version() if torch.backends.cudnn.is_available() else None,
-        "device_type": device.type,
-        "gpu_name": gpu_name,
-        "gpu_total_vram_mb": total_vram_mb,
-        "dtype": str(dtype).replace("torch.", ""),
-        "input_shape": list(input_shape),
-        "warmup_iterations": warmup,
-        "timed_iterations": runs,
-    }
-
-
-def measure_callable_latency(
-    fn: Callable[[], Any],
-    device: torch.device,
-    warmup: int = 50,
-    runs: int = 250,
-) -> Dict[str, float]:
-    if runs < 200:
-        raise ValueError(f"Benchmark protokolü gereği runs >= 200 olmalıdır (verilen={runs}).")
-
-    with torch.no_grad():
-        for _ in range(warmup):
-            _ = fn()
-
-        if device.type == "cuda":
-            torch.cuda.synchronize(device)
-            torch.cuda.reset_peak_memory_stats(device)
-            start_events = [torch.cuda.Event(enable_timing=True) for _ in range(runs)]
-            end_events = [torch.cuda.Event(enable_timing=True) for _ in range(runs)]
-
-            for i in range(runs):
-                start_events[i].record()
-                _ = fn()
-                end_events[i].record()
-
-            torch.cuda.synchronize(device)
-            times_ms = np.array([s.elapsed_time(e) for s, e in zip(start_events, end_events)], dtype=np.float64)
-            peak_bytes = int(torch.cuda.max_memory_allocated(device))
-        else:
-            times_list: List[float] = []
-            for _ in range(runs):
-                t0 = time.perf_counter()
-                _ = fn()
-                times_list.append((time.perf_counter() - t0) * 1000.0)
-            times_ms = np.array(times_list, dtype=np.float64)
-            peak_bytes = 0
-
-    median_ms = float(np.median(times_ms))
-    mean_ms = float(np.mean(times_ms))
-    p95_ms = float(np.percentile(times_ms, 95))
-    min_ms = float(np.min(times_ms))
-    max_ms = float(np.max(times_ms))
-    fps_median = 1000.0 / median_ms if median_ms > 0 else 0.0
-
-    return {
-        "latency_median_ms": round(median_ms, 4),
-        "latency_mean_ms": round(mean_ms, 4),
-        "latency_p95_ms": round(p95_ms, 4),
-        "latency_min_ms": round(min_ms, 4),
-        "latency_max_ms": round(max_ms, 4),
-        "fps_from_median": round(fps_median, 2),
-        "max_memory_allocated_bytes": peak_bytes,
-        "max_memory_allocated_mb": round(peak_bytes / (1024**2), 3),
-    }
-
-
-def update_benchmark_json(
-    section_key: str,
-    section_data: Dict[str, Any],
-    env_info: Dict[str, Any],
-    json_path: Path = DEFAULT_BENCHMARK_PATH,
-) -> Dict[str, Any]:
-    json_path.parent.mkdir(parents=True, exist_ok=True)
-    payload: Dict[str, Any] = {}
-    if json_path.is_file():
-        try:
-            payload = json.loads(json_path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            payload = {}
-
-    payload["environment"] = env_info
-    payload.setdefault("models", {})[section_key] = section_data
-    json_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-    return payload
-
-
-def run_phdnet_benchmark(
-    warmup: int = 50,
-    runs: int = 250,
-    json_path: Path = DEFAULT_BENCHMARK_PATH,
-) -> Dict[str, Any]:
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    dtype = torch.float32
-    input_shape = (1, 3, 224, 224)
-
-    model = PHDNet().to(device=device, dtype=dtype).eval()
-    total_params, trainable_params = count_parameters(model)
-
-    rgb = torch.rand(input_shape, device=device, dtype=dtype)
-    with torch.no_grad():
-        qpc_pre, dct_pre = model.preprocessor(rgb)
-
-    qpc_metrics = measure_callable_latency(lambda: model.preprocessor.qpc(rgb), device, warmup=warmup, runs=runs)
-    dct_metrics = measure_callable_latency(
-        lambda: model.preprocessor.block_dct(rgb), device, warmup=warmup, runs=runs
-    )
-    prep_metrics = measure_callable_latency(lambda: model.preprocessor(rgb), device, warmup=warmup, runs=runs)
-
-    model_only_metrics = measure_callable_latency(
-        lambda: model(rgb, qpc_map=qpc_pre, dct_blocks=dct_pre, compute_mask=True),
-        device,
-        warmup=warmup,
-        runs=runs,
-    )
-    model_nomask_metrics = measure_callable_latency(
-        lambda: model(rgb, qpc_map=qpc_pre, dct_blocks=dct_pre, compute_mask=False),
-        device,
-        warmup=warmup,
-        runs=runs,
-    )
-
-    end_to_end_metrics = measure_callable_latency(
-        lambda: model(rgb, compute_mask=True), device, warmup=warmup, runs=runs
-    )
-    end_to_end_nomask_metrics = measure_callable_latency(
-        lambda: model(rgb, compute_mask=False), device, warmup=warmup, runs=runs
-    )
-
-    target_params = 3_800_000
-    target_latency_ms = 8.5
-    target_fps = 115.0
-    target_vram_mb = 1228.8
-
-    phd_report: Dict[str, Any] = {
-        "model_name": "PHD-Net (Phase-Harmonic Discrepancy Network)",
-        "training_status": "EĞİTİLMEMİŞ (Mimari ve çıkarım kıyaslama doğrulama aşaması)",
-        "localization_head_status": (
-            "Zemin gerçekliği yerelleştirme maskeleri sağlanmadığında Dice/BCE yerelleştirme kaybı devre dışı bırakılır."
-        ),
-        "parameters": {
-            "total": total_params,
-            "trainable": trainable_params,
-            "total_millions": round(total_params / 1e6, 4),
-            "target_total": target_params,
-            "diff_from_target": total_params - target_params,
-            "diff_percent": round((total_params - target_params) / target_params * 100.0, 2),
-        },
-        "preprocessing_separate": {
-            "qpc_only": qpc_metrics,
-            "block_dct_8x8_only": dct_metrics,
-            "qpc_plus_dct_combined": prep_metrics,
-        },
-        "model_forward_only": model_only_metrics,
-        "model_forward_nomask": model_nomask_metrics,
-        "end_to_end_with_preprocessing": end_to_end_metrics,
-        "end_to_end_nomask": end_to_end_nomask_metrics,
-        "target_comparison": {
-            "targets": {
-                "params": target_params,
-                "latency_ms": target_latency_ms,
-                "fps": target_fps,
-                "max_vram_mb": target_vram_mb,
-            },
-            "model_only_vs_target": {
-                "latency_meets_target": model_only_metrics["latency_median_ms"] <= target_latency_ms,
-                "latency_delta_ms": round(model_only_metrics["latency_median_ms"] - target_latency_ms, 4),
-                "fps_meets_target": model_only_metrics["fps_from_median"] >= target_fps,
-                "fps_delta": round(model_only_metrics["fps_from_median"] - target_fps, 2),
-                "vram_meets_target": model_only_metrics["max_memory_allocated_mb"] < target_vram_mb,
-            },
-            "end_to_end_vs_target": {
-                "latency_meets_target": end_to_end_metrics["latency_median_ms"] <= target_latency_ms,
-                "latency_delta_ms": round(end_to_end_metrics["latency_median_ms"] - target_latency_ms, 4),
-                "fps_meets_target": end_to_end_metrics["fps_from_median"] >= target_fps,
-                "fps_delta": round(end_to_end_metrics["fps_from_median"] - target_fps, 2),
-                "vram_meets_target": end_to_end_metrics["max_memory_allocated_mb"] < target_vram_mb,
-            },
-        },
-    }
-
-    env_info = collect_environment_info(device, input_shape, dtype, warmup=warmup, runs=runs)
-    update_benchmark_json("phd_net", phd_report, env_info, json_path=json_path)
-    return phd_report
-
-
 if __name__ == "__main__":
-    print("=== phasefreq_net.py (PHD-Net) Model Doğrulama ve Benchmark ===")
+    print("=== phasefreq_net.py (PHD-Net) Model Doğrulama ===")
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Cihaz: {dev}")
 
@@ -964,8 +693,8 @@ if __name__ == "__main__":
     loss_dict = criterion(out_dict, sample_labels, mask_targets=None)
     loss_dict["total_loss"].backward()
 
-    assert net_test.dfsc_28.fuse[0].weight.grad is not None, "dfsc_28 gradyan almadı!"
-    grad_norm_dfsc28 = float(net_test.dfsc_28.fuse[0].weight.grad.abs().sum().item())
+    assert net_test.dfsc_28.out_proj[0].weight.grad is not None, "dfsc_28 gradyan almadı!"
+    grad_norm_dfsc28 = float(net_test.dfsc_28.out_proj[0].weight.grad.abs().sum().item())
     assert grad_norm_dfsc28 > 0.0, "dfsc_28 gradyan normu 0!"
     print(
         f"[OK] İleri/Geri yayılım: logits={tuple(out_dict['logits'].shape)}, "
@@ -995,7 +724,8 @@ if __name__ == "__main__":
     )
 
     has_mask_all_false = torch.tensor([False, False, False, False], device=dev)
-    loss_all_false = criterion(out_masked, sample_labels, mask_targets=sample_masks, has_mask=has_mask_all_false)
+    out_all_false = net_test(sample_rgb, compute_mask=True)
+    loss_all_false = criterion(out_all_false, sample_labels, mask_targets=sample_masks, has_mask=has_mask_all_false)
     assert loss_all_false["dice_evaluated"] is False, "has_mask tümü False iken dice_evaluated False olmalı!"
     assert loss_all_false["dice_loss"] is None, "has_mask tümü False iken dice_loss None olmalı!"
     print("[OK] Kısmi Maske Tümü False Doğrulandı (Dice devre dışı bırakıldı).")
@@ -1013,12 +743,14 @@ if __name__ == "__main__":
         print(f"[OK] Mod: '{mode:14s}' | Param={tot_p:,} | logits={tuple(abl_out['logits'].shape)} | Kayıp={abl_loss['total_loss'].item():.4f}")
         del abl_net
 
-    del net_test, sample_rgb, sample_masks, out_dict, out_masked
+    total_params, trainable_params = count_parameters(net_test)
+    print(f"\n--- Parametre Sayımı ---")
+    print(f"Toplam Parametre Sayısı: {total_params:,} ({total_params / 1e6:.3f}M) | Eğitilebilir: {trainable_params:,}")
+    assert total_params > 0, "count_parameters toplam parametre sayısını 0'dan büyük döndürmeli!"
+    assert trainable_params > 0, "count_parameters eğitilebilir parametre sayısını 0'dan büyük döndürmeli!"
+
+    del net_test, sample_rgb, sample_masks, out_dict, out_masked, out_all_false
     if dev.type == "cuda":
         torch.cuda.empty_cache()
 
-    print("\n--- Benchmark Örneği ---")
-    report = run_phdnet_benchmark(warmup=5, runs=200, json_path=DEFAULT_BENCHMARK_PATH)
-    p = report["parameters"]
-    print(f"Toplam Parametre Sayısı: {p['total']:,} ({p['total_millions']:.3f}M)")
     print("[OK] phasefreq_net.py doğrulaması tamamlandı.")

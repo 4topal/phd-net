@@ -104,8 +104,8 @@ if __name__ == "__main__":
     extractor = ClassicalFrequencyExtractor(n_radial_bins=64).to(dev)
 
     kod_root = Path(__file__).resolve().parents[1]
-    real_crops = sorted((kod_root / "data" / "processed_faces" / "celeb_real").rglob("*.png"))
-    fake_crops = sorted((kod_root / "data" / "processed_faces" / "celeb_synthesis").rglob("*.png"))
+    real_crops = sorted((kod_root / "data" / "processed_faces" / "faces" / "celebdf" / "Celeb-real").rglob("*.png"))
+    fake_crops = sorted((kod_root / "data" / "processed_faces" / "faces" / "celebdf" / "Celeb-synthesis").rglob("*.png"))
 
     if real_crops and fake_crops:
         imgs = []
