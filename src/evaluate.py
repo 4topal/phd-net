@@ -1,25 +1,3 @@
-"""PHD-Net ve Meso-4 Çoklu-Protokol Değerlendirme Hattı (Evaluation Pipeline).
-
-Protokoller:
-1. Protokol 1 — Within-Dataset (FF++ Test Ayrımı):
-   - FF++ 140 test videosu (veya türetilmiş çiftleri) üzerinde:
-     * `c23` sıkıştırma seviyesinde Kare ve Video AUC, EER, AP, F1, Accuracy
-     * `c40` sıkıştırma seviyesinde Kare ve Video AUC, EER, AP, F1, Accuracy
-     * Birleşik (`c23 + c40`) Kare ve Video metrikleri
-     * Resmi maskeli alt kümelerde (`Deepfakes`, `Face2Face`) Piksel Düzeyi Dice ve IoU
-2. Protokol 2 — Cross-Manipulation (Görülmemiş Manipülasyonlar):
-   - Eğitimde yer almayan `FaceShifter` ve `DeepFakeDetection` (`c23` ve `c40`) üzerinde
-     sıfır-atış (zero-shot) Kare ve Video AUC, EER, AP, F1
-3. Protokol 3 — Cross-Dataset (Celeb-DF v2):
-   - Resmi 518 test videosu (`List_of_testing_videos.txt`) üzerinde sıfır-atış
-     Kare ve Video AUC, EER, AP, F1
-4. Çıkarım Gecikmesi ve Hız Analizi:
-   - `compute_mask=False` (hızlı tespit) ve `compute_mask=True` (adli yerelleştirme)
-     modlarında medyan gecikme (ms) ve FPS ölçümü.
-
-Tüm sonuçlar konsola özetlenir ve `outputs/logs/evaluation_report.json` dosyasına kaydedilir.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -41,7 +19,6 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader, Dataset
 
-# sklearn / metrik yardımcıları
 from sklearn.metrics import (
     accuracy_score,
     average_precision_score,
@@ -55,7 +32,6 @@ from train import (
     find_optimal_threshold,
 )
 
-# Veri seti ve yollar
 from dataset import (
     DeepfakeFaceDataset,
     SyntheticSmokeDataset,
@@ -75,16 +51,11 @@ logging.basicConfig(
 logger = logging.getLogger("phdnet.evaluate")
 
 
-# ==============================================================================
-# Piksel Düzeyi Dice ve IoU Hesaplayıcı
-# ==============================================================================
-
 def compute_pixel_metrics(
     pred_masks: torch.Tensor,
     target_masks: torch.Tensor,
     threshold: float = 0.5,
 ) -> Dict[str, float]:
-    """Piksel düzeyinde adli yerelleştirme Dice ve IoU skorlarını hesaplar."""
     if pred_masks.numel() == 0 or target_masks.numel() == 0:
         return {"dice": 0.0, "iou": 0.0}
 
@@ -111,7 +82,6 @@ def compute_calibrated_classification_metrics(
     y_probs: np.ndarray,
     val_threshold: float = 0.5,
 ) -> Dict[str, float]:
-    """Test etiketlerine dokunmadan sabit (0.50) ve val-kalibreli eşiklerle metrikleri hesaplar."""
     y_t = np.asarray(y_true, dtype=int).reshape(-1)
     y_p = np.asarray(y_probs, dtype=float).reshape(-1)
 
@@ -153,7 +123,6 @@ def aggregate_calibrated_video_metrics(
     y_probs: Sequence[float],
     val_threshold: float = 0.5,
 ) -> Dict[str, float]:
-    """Video düzeyinde ortalama olasılıkları hesaplayıp val-kalibreli metrikleri döndürür."""
     v_probs_dict: Dict[str, List[float]] = defaultdict(list)
     v_labels_dict: Dict[str, int] = {}
     for vid, lbl, prob in zip(video_ids, y_true, y_probs):
@@ -168,10 +137,6 @@ def aggregate_calibrated_video_metrics(
     )
 
 
-# ==============================================================================
-# Veri Kümesi Üzerinde İleri Çıkarım Döngüsü
-# ==============================================================================
-
 @torch.no_grad()
 def run_dataset_inference(
     model: nn.Module,
@@ -183,7 +148,6 @@ def run_dataset_inference(
     collect_masks: bool = False,
     prefetch_factor: Optional[int] = 2,
 ) -> Dict[str, Any]:
-    """Verilen veri seti üzerinde model tahminlerini toplar."""
     loader = DataLoader(
         dataset,
         batch_size=batch_size,
@@ -283,10 +247,6 @@ def run_dataset_inference(
     return res
 
 
-# ==============================================================================
-# Çıkarım Gecikmesi ve Hız Benchmark'ı
-# ==============================================================================
-
 def benchmark_inference_latency(
     model: nn.Module,
     is_phdnet: bool,
@@ -295,7 +255,6 @@ def benchmark_inference_latency(
     warmup: int = 50,
     runs: int = 200,
 ) -> Dict[str, Any]:
-    """compute_mask=False ve compute_mask=True için çıkarım gecikmelerini ölçer."""
     dummy_input = torch.rand(1, 3, image_size, image_size, device=device)
     model.eval()
 
@@ -348,16 +307,11 @@ def benchmark_inference_latency(
     return results
 
 
-# ==============================================================================
-# Ampirik Video-Level ROC Verisi Hesaplayıcı
-# ==============================================================================
-
 def compute_video_roc(
     video_ids: Sequence[str],
     y_true: Sequence[int],
     y_probs: Sequence[float],
 ) -> Dict[str, Any]:
-    """Video bazında ortalanmış tahminler üzerinden ampirik ROC eğrisi (fpr, tpr, thresholds, auc, eer) hesaplar."""
     v_probs_dict: Dict[str, List[float]] = defaultdict(list)
     v_labels_dict: Dict[str, int] = {}
 
@@ -393,17 +347,12 @@ def compute_video_roc(
     }
 
 
-# ==============================================================================
-# Doğrulama Seti Üzerinden Eşik Kalibrasyonu (Test Sızıntısını Önler)
-# ==============================================================================
-
 def calibrate_val_thresholds(
     model: nn.Module,
     args: argparse.Namespace,
     device: torch.device,
     is_phdnet: bool,
 ) -> Dict[str, Any]:
-    """FF++ val split (veya smoke_test sentetik val) üzerinden sabit kare ve video eşiklerini kalibre eder."""
     logger.info(">>> Doğrulama (Val) Spliti Üzerinde Eşik Kalibrasyonu Yapılıyor...")
     if args.smoke_test:
         val_ds = SyntheticSmokeDataset(num_samples=64, target_size=224, seed=404)
@@ -463,10 +412,6 @@ def calibrate_val_thresholds(
     return res
 
 
-# ==============================================================================
-# Protokol 1: Within-Dataset (FF++ Test Seti) Değerlendirmesi
-# ==============================================================================
-
 def evaluate_protocol1_ffpp(
     model: nn.Module,
     args: argparse.Namespace,
@@ -474,7 +419,6 @@ def evaluate_protocol1_ffpp(
     is_phdnet: bool,
     val_thresholds: Dict[str, Any],
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """Protokol 1: FF++ Test spliti üzerinde c23, c40 ve birleşik değerlendirme."""
     logger.info(">>> PROTOKOL 1: Within-Dataset (FF++ Test Ayrımı) Değerlendiriliyor...")
 
     if args.smoke_test:
@@ -513,8 +457,6 @@ def evaluate_protocol1_ffpp(
     comps = np.array(inf["compressions"])
     manips = np.array(inf["manipulations"])
 
-    # 1. Genel Birleşik (c23 + c40)
-    # c23 ve c40 kopyalarının ayrı skorlanması için f"{v}_{c}" kullan
     f_thresh = float(val_thresholds["val_frame_thresh"])
     v_thresh = float(val_thresholds["val_video_thresh"])
 
@@ -523,7 +465,6 @@ def evaluate_protocol1_ffpp(
     comb_video = aggregate_calibrated_video_metrics(vids_comb, labels, probs, val_threshold=v_thresh)
     comb_video_roc = compute_video_roc(vids_comb, labels, probs)
 
-    # 2. c23 Ayrımı (Sadece c23 kareleri; c40 gerçek kareler dahil EDİLMEZ!)
     idx_c23 = (comps == "c23")
     if np.sum(idx_c23) > 0:
         c23_vids = [vids[i] for i, b in enumerate(idx_c23) if b]
@@ -534,7 +475,6 @@ def evaluate_protocol1_ffpp(
         c23_frame, c23_video = comb_frame, comb_video
         c23_video_roc = comb_video_roc
 
-    # 3. c40 Ayrımı (Sadece c40 kareleri; c23 gerçek kareler dahil EDİLMEZ!)
     idx_c40 = (comps == "c40")
     if np.sum(idx_c40) > 0:
         c40_vids = [vids[i] for i, b in enumerate(idx_c40) if b]
@@ -569,10 +509,6 @@ def evaluate_protocol1_ffpp(
     return metrics, roc_data
 
 
-# ==============================================================================
-# Protokol 2: Cross-Manipulation (Görülmemiş FF++ Manipülasyonları)
-# ==============================================================================
-
 def evaluate_protocol2_cross_manipulation(
     model: nn.Module,
     args: argparse.Namespace,
@@ -580,7 +516,6 @@ def evaluate_protocol2_cross_manipulation(
     is_phdnet: bool,
     val_thresholds: Dict[str, Any],
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """Protokol 2: FaceShifter ve DeepFakeDetection üzerinde sıfır-atış değerlendirme."""
     logger.info(">>> PROTOKOL 2: Cross-Manipulation (FaceShifter & DFD) Değerlendiriliyor...")
 
     f_thresh = float(val_thresholds["val_frame_thresh"])
@@ -630,7 +565,6 @@ def evaluate_protocol2_cross_manipulation(
         video_m = aggregate_calibrated_video_metrics(vids_comp, labels, probs, val_threshold=v_thresh)
         video_roc = compute_video_roc(vids_comp, labels, probs)
 
-        # Class balance & deterministic <=8 frames/video balanced frame metrics
         n_real_frames = int(np.sum(labels == 0))
         n_fake_frames = int(np.sum(labels == 1))
         real_vids_set = {vc for vc, lbl in zip(vids_comp, labels) if int(lbl) == 0}
@@ -692,10 +626,6 @@ def evaluate_protocol2_cross_manipulation(
     return results, roc_dict
 
 
-# ==============================================================================
-# Protokol 3: Cross-Dataset (Celeb-DF v2)
-# ==============================================================================
-
 def evaluate_protocol3_celebdf(
     model: nn.Module,
     args: argparse.Namespace,
@@ -703,7 +633,6 @@ def evaluate_protocol3_celebdf(
     is_phdnet: bool,
     val_thresholds: Dict[str, Any],
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """Protokol 3: Celeb-DF v2 resmi 518 test videosu üzerinde sıfır-atış değerlendirme."""
     logger.info(">>> PROTOKOL 3: Cross-Dataset (Celeb-DF v2) Değerlendiriliyor...")
 
     f_thresh = float(val_thresholds["val_frame_thresh"])
@@ -779,13 +708,7 @@ def evaluate_protocol3_celebdf(
     }, video_roc
 
 
-# ==============================================================================
-# Ana Değerlendirme Fonksiyonu
-# ==============================================================================
-
 def run_full_evaluation(args: argparse.Namespace) -> Dict[str, Any]:
-    """Tüm değerlendirme protokollerini koşturur ve JSON raporunu kaydeder."""
-    # 1. Cihaz
     if args.device:
         device = torch.device(args.device)
     else:
@@ -797,14 +720,12 @@ def run_full_evaluation(args: argparse.Namespace) -> Dict[str, Any]:
             logger.warning("CUDA değerlendirmesinde batch_size=%d, güvenli GPU VRAM kullanımı için 64 ile sınırlandırıldı.", args.batch_size)
             args.batch_size = 64
 
-    # 1b. Varsayılan FF++ manifestini belirle
     if args.manifest_path is None and not args.smoke_test:
         default_manifest = PROJECT_ROOT / "data" / "processed_faces" / "manifest_ffpp.json"
         if default_manifest.is_file():
             args.manifest_path = str(default_manifest)
             logger.info("Varsayılan FF++ manifesti belirlendi: %s", args.manifest_path)
 
-    # 2. Model ve Kontrol Noktası Yükleme
     model_name = args.model
     ablation_mode = args.ablation
 
@@ -834,7 +755,7 @@ def run_full_evaluation(args: argparse.Namespace) -> Dict[str, Any]:
             "device": device,
         }
         sig_params = inspect.signature(create_model_and_loss).parameters
-        for param_name in ("drop_path_rate", "dropout"):
+        for param_name in ("drop_path_rate", "dropout", "freq_drop_prob", "disable_her", "disable_edge_guide"):
             if param_name in ckpt_args and param_name in sig_params:
                 model_kwargs[param_name] = ckpt_args[param_name]
 
@@ -862,23 +783,17 @@ def run_full_evaluation(args: argparse.Namespace) -> Dict[str, Any]:
     is_phdnet = (model_name.lower() == "phdnet")
     model.eval()
 
-    # 2b. Doğrulama Spliti Üzerinden Eşik Kalibrasyonu (Test sızıntısız)
     val_thresholds = calibrate_val_thresholds(model, args, device, is_phdnet)
 
-    # 3. Protokol 1: Within-Dataset (FF++)
     proto1, proto1_roc = evaluate_protocol1_ffpp(model, args, device, is_phdnet, val_thresholds)
 
-    # 4. Protokol 2: Cross-Manipulation
     proto2, proto2_roc = evaluate_protocol2_cross_manipulation(model, args, device, is_phdnet, val_thresholds)
 
-    # 5. Protokol 3: Cross-Dataset (Celeb-DF v2)
     proto3, proto3_roc = evaluate_protocol3_celebdf(model, args, device, is_phdnet, val_thresholds)
 
-    # 6. Çıkarım Gecikmesi ve Hız Analizi
     logger.info(">>> Çıkarım Gecikmesi ve Hız Benchmark'ı Yapılıyor...")
     speed_rep = benchmark_inference_latency(model, is_phdnet=is_phdnet, device=device)
 
-    # 7. Tam Raporun Derlenmesi
     full_report: Dict[str, Any] = {
         "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
         "model": model_name,
@@ -893,20 +808,17 @@ def run_full_evaluation(args: argparse.Namespace) -> Dict[str, Any]:
         "inference_speed_benchmark": speed_rep,
     }
 
-    # 8. Raporu Diske Kaydet
     rep_path = Path(args.output_report)
     rep_path.parent.mkdir(parents=True, exist_ok=True)
     with open(rep_path, "w", encoding="utf-8") as f:
         json.dump(full_report, f, indent=2)
 
-    # 8b. Ampirik Video-Level ROC Eğrilerini .npz Olarak Kaydet
     roc_out_path = Path(args.output_roc) if getattr(args, "output_roc", None) else (
         PROJECT_ROOT / "outputs" / "logs" / f"roc_data_{model_name}_{ablation_mode}.npz"
     )
     roc_out_path.parent.mkdir(parents=True, exist_ok=True)
     np.savez(
         roc_out_path,
-        # Protocol 1
         p1_comb_fpr=proto1_roc["combined"]["fpr"],
         p1_comb_tpr=proto1_roc["combined"]["tpr"],
         p1_comb_thresholds=proto1_roc["combined"]["thresholds"],
@@ -929,7 +841,6 @@ def run_full_evaluation(args: argparse.Namespace) -> Dict[str, Any]:
         p1_c40_auc=proto1_roc["c40"]["auc"],
         p1_c40_eer=proto1_roc["c40"]["eer"],
 
-        # Protocol 2
         p2_faceshifter_fpr=proto2_roc["FaceShifter"]["fpr"],
         p2_faceshifter_tpr=proto2_roc["FaceShifter"]["tpr"],
         p2_faceshifter_thresholds=proto2_roc["FaceShifter"]["thresholds"],
@@ -950,7 +861,6 @@ def run_full_evaluation(args: argparse.Namespace) -> Dict[str, Any]:
         p2_deepfakedetection_auc=proto2_roc["DeepFakeDetection"]["auc"],
         p2_deepfakedetection_eer=proto2_roc["DeepFakeDetection"]["eer"],
 
-        # Protocol 3
         p3_celebdf_fpr=proto3_roc["fpr"],
         p3_celebdf_tpr=proto3_roc["tpr"],
         p3_celebdf_thresholds=proto3_roc["thresholds"],
@@ -972,7 +882,6 @@ def run_full_evaluation(args: argparse.Namespace) -> Dict[str, Any]:
     logger.info("Değerlendirme tamamlandı! Tam rapor kaydedildi: %s", rep_path)
     logger.info("Ampirik Video ROC verisi kaydedildi: %s", roc_out_path)
 
-    # 9. Konsol Özet Tablosu
     print("\n" + "=" * 80)
     print(f"  PHD-Net DEĞERLENDİRME RAPORU — Model: {model_name.upper()} (Ablasyon: {ablation_mode})")
     print(f"  Val Kalibreli Eşikler: frame_τ={val_thresholds['val_frame_thresh']:.4f} | video_τ={val_thresholds['val_video_thresh']:.4f}")
@@ -1029,10 +938,6 @@ def run_full_evaluation(args: argparse.Namespace) -> Dict[str, Any]:
     return full_report
 
 
-# ==============================================================================
-# CLI ve Giriş Noktası
-# ==============================================================================
-
 def parse_args(raw_args: Optional[List[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="PHD-Net / Meso-4 Çoklu-Protokol Değerlendirme Betiği")
     parser.add_argument("--checkpoint", type=str, default=None,
@@ -1040,7 +945,7 @@ def parse_args(raw_args: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument("--model", type=str, default="phdnet", choices=["phdnet", "meso4"],
                         help="Model mimarisi")
     parser.add_argument("--ablation", type=str, default="full",
-                        choices=["full", "no_qpc", "no_lfg", "no_dfsc", "no_ccm", "classical_freq"],
+                        choices=["full", "no_qpc", "no_lfg", "no_dfsc", "no_ccm", "classical_freq", "monochrome_pc"],
                         help="Ablasyon varyantı")
     parser.add_argument("--smoke_test", action="store_true",
                         help="Sentetik duman testi ile tüm değerlendirme hatlarını koştur")

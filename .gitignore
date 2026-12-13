@@ -35,3 +35,8 @@ venv/
 .vscode/
 .DS_Store
 .cache/
+
+# Ablation Runs and Large Literature/Reference PDFs
+ablations/
+docs/makale_pdf/
+docs/references/*.pdf

@@ -1,19 +1,3 @@
-"""Klasik (Öğrenilmeyen) 2B FFT ve Blok DCT Frekans Öznitelik Çıkarıcı (Ablasyon Referansı).
-
-Amaç:
-    PHD-Net içindeki öğrenilebilir `LearnableFreqGate` (LFG) ve `HER` modüllerinin katkısını
-    ablasyon deneylerinde sınamak için öğrenilebilir parametre içermeyen klasik frekans
-    özniteliklerini çıkarır.
-
-Referans Yöntemler:
-    1. Azimutal Ortalamalı 2B FFT Güç Spektrumu (1B Radyal Profil):
-       R. Durall, M. Keuper, J. Keuper (2020), "Watch your Up-Convolution: CNN Based Generative
-       Deep Neural Networks are Failing to Reproduce Spectral Distributions", CVPR 2020.
-    2. Öğrenilmeyen 8x8 Blok DCT Alt-Bant İstatistikleri:
-       J. Frank et al. (2020), "Leveraging Frequency Analysis for Deep Fake Image Recognition",
-       ICML 2020.
-"""
-
 from __future__ import annotations
 
 import time
@@ -29,7 +13,6 @@ from learnable_freq_gate import HarmonicEnergyRatio
 
 
 class ClassicalFrequencyExtractor(nn.Module):
-    """Öğrenilebilir parametre içermeyen klasik FFT + 8x8 DCT öznitelik çıkarıcı."""
 
     def __init__(
         self,
@@ -65,7 +48,6 @@ class ClassicalFrequencyExtractor(nn.Module):
 
     @torch.no_grad()
     def extract_fft_azimuthal_profile(self, rgb: torch.Tensor) -> torch.Tensor:
-        """Girdi `(B, 3, H, W)` -> Azimutal ortalamalı normalize log-FFT güç profili `(B, n_radial_bins)`."""
         gray = 0.299 * rgb[:, 0] + 0.587 * rgb[:, 1] + 0.114 * rgb[:, 2]
         b, h, w = gray.shape
         fft2 = torch.fft.fftshift(torch.fft.fft2(gray.float()), dim=(-2, -1))
@@ -76,21 +58,11 @@ class ClassicalFrequencyExtractor(nn.Module):
         profile.scatter_add_(1, bin_idx.unsqueeze(0).expand(b, -1), log_mag)
         profile = profile / counts.unsqueeze(0)
 
-        # DC bin'e göre bağıl normalizasyon (aydınlatma ölçeğinden bağımsızlık)
         profile = profile / (profile[:, 0:1] + self.eps)
         return profile
 
     @torch.no_grad()
     def extract_dct_band_statistics(self, rgb: torch.Tensor) -> torch.Tensor:
-        """Girdi `(B, 3, H, W)` -> Öğrenilmeyen 8x8 DCT alt-bant özet vektörü `(B, 27)`.
-
-        Kanal başına (R, G, B -> 3 x 9 = 27 boyut):
-          - log1p(low_energy) ort. ve std (2)
-          - log1p(mid_energy) ort. ve std (2)
-          - log1p(high_energy) ort. ve std (2)
-          - blok HER ort. ve std (2)
-          - küresel yüksek/düşük enerji oranı HFER (1)
-        """
         stats = self.her_calc(rgb.float())
         low_l = torch.log1p(stats["low_energy"])
         mid_l = torch.log1p(stats["mid_energy"])
@@ -116,7 +88,6 @@ class ClassicalFrequencyExtractor(nn.Module):
 
     @torch.no_grad()
     def forward(self, rgb: torch.Tensor) -> Dict[str, torch.Tensor]:
-        """Hem ayrı alt vektörleri hem de birleştirilmiş `(B, n_radial_bins + 27)` ablasyon vektörünü döndürür."""
         fft_prof = self.extract_fft_azimuthal_profile(rgb)
         dct_stat = self.extract_dct_band_statistics(rgb)
         combined = torch.cat([fft_prof, dct_stat], dim=1)

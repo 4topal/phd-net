@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 480" width="920" height="480" font-family="Arial, Helvetica, 'Segoe UI', sans-serif">
+  <rect x="0" y="0" width="920" height="480" fill="#FFFFFF" rx="8"/>
+  <rect x="1" y="1" width="918" height="478" fill="none" stroke="#E2E8F0" stroke-width="1.5" rx="8"/>
+  <text x="460.0" y="30" text-anchor="middle" font-size="17" font-weight="700" fill="#0F172A">Çok Modlu XAI + VLM Adli Rapor Arayüzü (Multimodal Forensic Report)</text>
+  <text x="460.0" y="50" text-anchor="middle" font-size="11.5" fill="#475569">Görsel Kanıt Bindirmesi (Grad-CAM) ve Yapılandırılmış Doğal Dil Adli Açıklama Şablonu</text>
+  <defs>
+    <radialGradient id="vlmHeat" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#EF4444" stop-opacity="0.85"/>
+      <stop offset="55%" stop-color="#FACC15" stop-opacity="0.50"/>
+      <stop offset="100%" stop-color="#1E3A8A" stop-opacity="0.0"/>
+    </radialGradient>
+  </defs>
+  <rect x="30" y="68" width="860" height="390" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5" rx="10"/>
+  <rect x="48" y="86" width="300" height="354" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2" rx="8"/>
+  <text x="198.0" y="110" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0F172A">Giriş Görseli + Grad-CAM Bindirmesi</text>
+  <rect x="83" y="126" width="230" height="230" fill="#1E293B" rx="6"/>
+  <ellipse cx="198.0" cy="227.8" rx="69.3" ry="82.5" fill="#334155"/>
+  <rect x="176.6" y="300.4" width="42.9" height="33.0" fill="#F3C6A5"/>
+  <ellipse cx="198.0" cy="241.0" rx="59.4" ry="74.2" fill="#FDE6D8" stroke="#D9A07E" stroke-width="1.2"/>
+  <path d="M 138.6 221.2 Q 198.0 155.2 257.4 221.2 Q 227.7 191.5 198.0 198.1 Q 168.3 191.5 138.6 221.2 Z" fill="#334155"/>
+  <path d="M 161.7 219.6 Q 174.9 212.9 188.1 219.6" fill="none" stroke="#1E293B" stroke-width="3.3" stroke-linecap="round"/>
+  <path d="M 207.9 219.6 Q 221.1 212.9 234.3 219.6" fill="none" stroke="#1E293B" stroke-width="3.3" stroke-linecap="round"/>
+  <ellipse cx="174.9" cy="231.1" rx="9.1" ry="5.3" fill="#FFFFFF" stroke="#1E293B" stroke-width="1"/>
+  <circle cx="174.9" cy="231.1" r="3.8" fill="#1E293B"/>
+  <ellipse cx="221.1" cy="231.1" rx="9.1" ry="5.3" fill="#FFFFFF" stroke="#1E293B" stroke-width="1"/>
+  <circle cx="221.1" cy="231.1" r="3.8" fill="#1E293B"/>
+  <path d="M 198.0 234.4 L 193.1 259.1 L 202.9 260.8" fill="none" stroke="#C98A68" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M 178.2 278.9 Q 198.0 287.2 217.8 278.9" fill="none" stroke="#B95D5D" stroke-width="3.6" stroke-linecap="round"/>
+  <ellipse cx="175.0" cy="231.0" rx="24" ry="16" fill="url(#vlmHeat)"/>
+  <ellipse cx="221.0" cy="231.0" rx="24" ry="16" fill="url(#vlmHeat)"/>
+  <ellipse cx="160.0" cy="275.0" rx="22" ry="20" fill="url(#vlmHeat)"/>
+  <ellipse cx="236.0" cy="275.0" rx="22" ry="20" fill="url(#vlmHeat)"/>
+  <rect x="144.0" y="213.0" width="108" height="32" fill="none" stroke="#FACC15" stroke-width="1.5" stroke-dasharray="4,2" rx="4"/>
+  <text x="91" y="144" font-size="9.5" font-weight="700" fill="#FACC15">Bölge 1: Göz Çevresi</text>
+  <text x="91" y="346" font-size="9.5" font-weight="700" fill="#38BDF8">Bölge 2: Harmanlama Sınırı</text>
+  <text x="68" y="384" font-size="11" font-weight="700" fill="#0F172A">XAI-VLM Uyum Skoru (Alignment): 0.91</text>
+  <rect x="68" y="394" width="260" height="12" fill="#E2E8F0" rx="6"/>
+  <rect x="68" y="394" width="236.6" height="12" fill="#009E73" rx="6"/>
+  <rect x="368" y="86" width="504" height="354" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2" rx="8"/>
+  <rect x="384" y="102" width="472" height="46" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.2" rx="6"/>
+  <text x="398" y="130" font-size="14" font-weight="700" fill="#B91C1C">TESPİT KARARI: SAHTE (FAKE)</text>
+  <rect x="716" y="111" width="126" height="28" fill="#DC2626" rx="14"/>
+  <text x="779" y="129" text-anchor="middle" font-size="11.5" font-weight="700" fill="#FFFFFF">Güven: %94.2</text>
+  <text x="386" y="172" font-size="12" font-weight="700" fill="#0F172A">Bölgesel Kanıtlar (Regional Forensic Evidence)</text>
+  <rect x="386" y="184" width="468" height="28" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" rx="5"/>
+  <circle cx="400" cy="198" r="4.5" fill="#D55E00"/>
+  <text x="412" y="202" font-size="11" font-weight="700" fill="#0F172A">Göz Çevresi:</text>
+  <text x="526" y="202" font-size="10.5" fill="#475569">Yüksek frekanslı spektral doku bozulması</text>
+  <text x="844" y="202" text-anchor="end" font-size="10.5" font-weight="700" fill="#D55E00">0.89</text>
+  <rect x="386" y="218" width="468" height="28" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" rx="5"/>
+  <circle cx="400" cy="232" r="4.5" fill="#0072B2"/>
+  <text x="412" y="236" font-size="11" font-weight="700" fill="#0F172A">Harmanlama Sınırı:</text>
+  <text x="526" y="236" font-size="10.5" fill="#475569">Çene hattında gradyan ve renk süreksizliği</text>
+  <text x="844" y="236" text-anchor="end" font-size="10.5" font-weight="700" fill="#0072B2">0.84</text>
+  <rect x="386" y="252" width="468" height="28" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" rx="5"/>
+  <circle cx="400" cy="266" r="4.5" fill="#E69F00"/>
+  <text x="412" y="270" font-size="11" font-weight="700" fill="#0F172A">Ağız Bölgesi:</text>
+  <text x="526" y="270" font-size="10.5" fill="#475569">Dudak kenarında sentezleme bulanıklığı</text>
+  <text x="844" y="270" text-anchor="end" font-size="10.5" font-weight="700" fill="#E69F00">0.76</text>
+  <text x="386" y="302" font-size="12" font-weight="700" fill="#0F172A">Doğal Dil Adli Açıklama (VLM Forensic Rationale)</text>
+  <rect x="386" y="312" width="468" height="78" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1" rx="6"/>
+  <rect x="386" y="312" width="4" height="78" fill="#0072B2" rx="2"/>
+  <text x="400" y="330" font-size="10.5" fill="#0F172A">Görüntüde yüz içi sentezleme izleri saptanmıştır. Çene hattı harmanlama</text>
+  <text x="400" y="346" font-size="10.5" fill="#0F172A">sınırında keskin gradyan geçişleri ve göz çevresinde yüksek frekanslı</text>
+  <text x="400" y="362" font-size="10.5" fill="#0F172A">spektral anomaliler gözlemlenmiştir. Uzamsal ve frekans XAI haritaları</text>
+  <text x="400" y="378" font-size="10.5" fill="#0F172A">aynı manipülasyon bölgelerinde %91.0 oranında tutarlılık göstermektedir.</text>
+  <rect x="386" y="402" width="148" height="24" fill="#FEF2F2" rx="12"/>
+  <text x="460" y="418" text-anchor="middle" font-size="10" font-weight="700" fill="#B91C1C">Frekans Anomali: Yüksek</text>
+  <rect x="545" y="402" width="148" height="24" fill="#EFF6FF" rx="12"/>
+  <text x="619" y="418" text-anchor="middle" font-size="10" font-weight="700" fill="#1D4ED8">Sınır İzi: Saptandı</text>
+  <rect x="704" y="402" width="148" height="24" fill="#ECFDF5" rx="12"/>
+  <text x="778" y="418" text-anchor="middle" font-size="10" font-weight="700" fill="#047857">VLM-XAI Tutarlılık: %91.0</text>
+</svg>

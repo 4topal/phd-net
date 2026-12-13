@@ -1,22 +1,6 @@
-"""PHD-Net Akademik Görselleştirme ve Grafik Üretim Betiği.
-
-Üretilen Grafikler:
-1. `outputs/figures/training_loss_curves.png`:
-   - Eğitim/Doğrulama Kaybı (Train Loss vs Val Loss)
-   - Çoklu Görev Kayıpları (BCE, CCM, Dice)
-   - Doğrulama Metrikleri (Video AUC, Kare AUC, F1)
-   - Öğrenme Oranı (Cosine Annealing LR)
-2. `outputs/figures/roc_curves.png`:
-   - FF++ c23, c40, Birleşik, FaceShifter, DFD ve Celeb-DF v2 Ampirik Video-Level ROC Eğrileri
-   - Ampirik EER ve Optimal Eşik Noktaları
-3. `outputs/figures/her_qpc_scatter.png`:
-   - FF++ Test Ayrımı Gerçek ve Sahte Yüzler İçin Gerçek Kromatik Faz Dispersiyonu (QPC)
-     vs Harmonik Enerji Oranı (HER) Ampirik Saçılım Analizi
-   - Grup Ağırlık Merkezleri (Ortalama & Medyan) ve LDA Ayrıştırma Karar Sınırı
-"""
-
 from __future__ import annotations
 
+import argparse
 import json
 import logging
 import os
@@ -49,10 +33,6 @@ from project_paths import PROJECT_ROOT
 logger = logging.getLogger("phdnet.plot_figures")
 
 
-# ==============================================================================
-# Yardımcı: Yüz RGB Resmi Yükleyici (cv2 veya PIL ile)
-# ==============================================================================
-
 try:
     import cv2
 
@@ -82,15 +62,11 @@ except ImportError:
             return None
 
 
-# ==============================================================================
-# 1. Eğitim ve Kayıp (Loss) Eğrileri Çizimi
-# ==============================================================================
-
 def plot_training_curves(
     history_json_path: Path,
     output_path: Path,
+    title: Optional[str] = None,
 ) -> None:
-    """Eğitim geçmişinden 4 panelli yüksek çözünürlüklü grafik üretir."""
     if not history_json_path.is_file():
         print(f"[UYARI] {history_json_path} bulunamadı, grafik çizilemedi.")
         return
@@ -103,6 +79,9 @@ def plot_training_curves(
         print("[UYARI] Eğitim geçmişi boş!")
         return
 
+    s2_history = data.get("stage2_loc_history", []) or []
+    has_s2 = len(s2_history) > 0
+
     epochs = [h["epoch"] for h in history]
     train_loss = [h["train_loss"] for h in history]
     val_loss = [h["val_loss"] for h in history]
@@ -110,60 +89,69 @@ def plot_training_curves(
     train_bce = [h.get("train_bce", 0.0) for h in history]
     train_ccm = [h.get("train_ccm", 0.0) for h in history]
     train_dice = [h.get("train_dice", 0.0) for h in history]
+    train_rrr = [h.get("train_rrr", 0.0) for h in history]
+    train_weak = [h.get("train_weak", 0.0) for h in history]
 
     video_auc = [h["video_metrics"]["auc"] for h in history]
     frame_auc = [h["frame_metrics"]["auc"] for h in history]
     video_f1 = [h["video_metrics"]["f1"] for h in history]
+    val_pix_dice = [h.get("val_pixel_dice") for h in history]
     lrs = [h.get("lr", 3e-4) for h in history]
 
-    # Matplotlib stil ayarları
     plt.style.use("seaborn-v0_8-whitegrid" if "seaborn-v0_8-whitegrid" in plt.style.available else "default")
-    fig, axes = plt.subplots(2, 2, figsize=(14, 10), dpi=300)
+    if has_s2:
+        fig, axes = plt.subplots(2, 3, figsize=(19, 10), dpi=300)
+    else:
+        fig, axes = plt.subplots(2, 2, figsize=(14, 10), dpi=300)
 
-    # Panel 1: Toplam Kayıp (Train vs Val)
     ax1 = axes[0, 0]
-    ax1.plot(epochs, train_loss, "o-", color="#1f77b4", linewidth=2.2, markersize=6, label="Train Loss (Eğitim Kaybı)")
-    ax1.plot(epochs, val_loss, "s--", color="#d62728", linewidth=2.2, markersize=6, label="Val Loss (Doğrulama Kaybı)")
+    ax1.plot(epochs, train_loss, "o-", color="#1f77b4", linewidth=2.2, markersize=5, label="Train Loss (Eğitim Kaybı)")
+    ax1.plot(epochs, val_loss, "s--", color="#d62728", linewidth=2.2, markersize=5, label="Val Loss (Doğrulama Kaybı)")
     best_ep = int(np.argmin(val_loss))
-    ax1.scatter([epochs[best_ep]], [val_loss[best_ep]], color="#2ca02c", s=120, zorder=5, label=f"En İyi Val Loss ({val_loss[best_ep]:.4f})")
-    ax1.set_title("A) Toplam Kayıp (Total Loss)", fontsize=13, fontweight="bold")
+    ax1.scatter([epochs[best_ep]], [val_loss[best_ep]], color="#2ca02c", s=110, zorder=5, label=f"En İyi Val Loss ({val_loss[best_ep]:.4f})")
+    ax1.set_title("A) Stage 1 Toplam Kayıp (Total Loss)", fontsize=12, fontweight="bold")
     ax1.set_xlabel("Epoch", fontsize=11)
     ax1.set_ylabel("Loss", fontsize=11)
     ax1.set_xticks(epochs)
     ax1.legend(loc="upper right", frameon=True)
     ax1.grid(True, linestyle="--", alpha=0.6)
 
-    # Panel 2: Çoklu Görev Kayıpları
     ax2 = axes[0, 1]
-    ax2.plot(epochs, train_bce, "o-", color="#ff7f0e", linewidth=2, label=r"$\mathcal{L}_{\mathrm{BCE}}$ (Sınıflandırma)")
-    ax2.plot(epochs, train_ccm, "^-", color="#9467bd", linewidth=2, label=r"$\mathcal{L}_{\mathrm{CCM}}$ (Kontrastif Ayrıştırma)")
-    ax2.plot(epochs, train_dice, "d-", color="#2ca02c", linewidth=2, label=r"$\mathcal{L}_{\mathrm{Dice}}$ (Piksel Lokalizasyonu)")
-    ax2.set_title(r"B) Çoklu Görev Kayıp Bileşenleri ($\mathcal{L}_{\mathrm{Total}}$)", fontsize=13, fontweight="bold")
+    ax2.plot(epochs, train_bce, "o-", color="#ff7f0e", linewidth=2, markersize=4, label=r"$\mathcal{L}_{\mathrm{BCE}}$ (Sınıflandırma)")
+    if any(v > 0 for v in train_ccm):
+        ax2.plot(epochs, train_ccm, "^-", color="#9467bd", linewidth=2, markersize=4, label=r"$\mathcal{L}_{\mathrm{CCM}}$ (Kontrastif)")
+    if any(v > 0 for v in train_dice):
+        ax2.plot(epochs, train_dice, "d-", color="#2ca02c", linewidth=2, markersize=4, label=r"$\mathcal{L}_{\mathrm{Loc}}$ (Lokalizasyon)")
+    if any(v > 0 for v in train_rrr):
+        ax2.plot(epochs, train_rrr, "x--", color="#d62728", linewidth=1.6, markersize=4, label=r"$\mathcal{L}_{\mathrm{RRR}}$")
+    if any(v > 0 for v in train_weak):
+        ax2.plot(epochs, train_weak, "+:", color="#8c564b", linewidth=1.6, markersize=5, label=r"$\mathcal{L}_{\mathrm{Weak}}$")
+    ax2.set_title(r"B) Çoklu Görev Kayıp Bileşenleri ($\mathcal{L}_{\mathrm{Total}}$)", fontsize=12, fontweight="bold")
     ax2.set_xlabel("Epoch", fontsize=11)
     ax2.set_ylabel("Kayıp Değeri", fontsize=11)
     ax2.set_xticks(epochs)
-    ax2.legend(loc="upper right", frameon=True)
+    ax2.legend(loc="upper right", frameon=True, fontsize=9)
     ax2.grid(True, linestyle="--", alpha=0.6)
 
-    # Panel 3: Doğrulama Metrikleri (AUC & F1)
     ax3 = axes[1, 0]
-    ax3.plot(epochs, video_auc, "o-", color="#2ca02c", linewidth=2.2, markersize=6, label="Video-AUC")
-    ax3.plot(epochs, frame_auc, "v--", color="#17becf", linewidth=1.8, markersize=5, label="Kare (Frame)-AUC")
-    ax3.plot(epochs, video_f1, "s-.", color="#e377c2", linewidth=1.8, markersize=5, label="Video F1 Skoru")
+    ax3.plot(epochs, video_auc, "o-", color="#2ca02c", linewidth=2.2, markersize=5, label="Video-AUC")
+    ax3.plot(epochs, frame_auc, "v--", color="#17becf", linewidth=1.8, markersize=4, label="Kare (Frame)-AUC")
+    ax3.plot(epochs, video_f1, "s-.", color="#e377c2", linewidth=1.8, markersize=4, label="Video F1@0.5")
+    if all(v is not None for v in val_pix_dice) and any(v > 0 for v in val_pix_dice):
+        ax3.plot(epochs, val_pix_dice, "d-", color="#ff7f0e", linewidth=1.8, markersize=4, label="Val PixDice")
     best_auc_idx = int(np.argmax(video_auc))
-    ax3.scatter([epochs[best_auc_idx]], [video_auc[best_auc_idx]], color="#d62728", s=130, zorder=5, label=f"Zirve Video-AUC: {video_auc[best_auc_idx]:.4f} (Epoch {epochs[best_auc_idx]})")
-    ax3.set_title("C) Doğrulama Başarım Metrikleri (Validation Metrics)", fontsize=13, fontweight="bold")
+    ax3.scatter([epochs[best_auc_idx]], [video_auc[best_auc_idx]], color="#d62728", s=120, zorder=5, label=f"Zirve V-AUC: {video_auc[best_auc_idx]:.4f} (Ep {epochs[best_auc_idx]})")
+    ax3.set_title("C) Stage 1 Doğrulama Metrikleri", fontsize=12, fontweight="bold")
     ax3.set_xlabel("Epoch", fontsize=11)
     ax3.set_ylabel("Skor (0.0 - 1.0)", fontsize=11)
     ax3.set_xticks(epochs)
-    ax3.set_ylim([0.45, 1.0])
-    ax3.legend(loc="lower right", frameon=True)
+    ax3.set_ylim([0.45, 1.01])
+    ax3.legend(loc="lower right", frameon=True, fontsize=9)
     ax3.grid(True, linestyle="--", alpha=0.6)
 
-    # Panel 4: Öğrenme Oranı (Learning Rate)
     ax4 = axes[1, 1]
-    ax4.plot(epochs, lrs, "o-", color="#8c564b", linewidth=2, markersize=6, label="Cosine Annealing LR")
-    ax4.set_title("D) Öğrenme Oranı Zamanlayıcısı (LR Schedule)", fontsize=13, fontweight="bold")
+    ax4.plot(epochs, lrs, "o-", color="#8c564b", linewidth=2, markersize=5, label="Cosine Annealing LR")
+    ax4.set_title("D) Öğrenme Oranı Zamanlayıcısı (LR Schedule)", fontsize=12, fontweight="bold")
     ax4.set_xlabel("Epoch", fontsize=11)
     ax4.set_ylabel("Öğrenme Oranı (LR)", fontsize=11)
     ax4.set_xticks(epochs)
@@ -171,7 +159,37 @@ def plot_training_curves(
     ax4.legend(loc="upper right", frameon=True)
     ax4.grid(True, linestyle="--", alpha=0.6)
 
-    fig.suptitle(f"PHD-Net Model Eğitim Dinamikleri ve Metrik Geçmişi ({data.get('model', 'phdnet').upper()} - {data.get('ablation', 'full')})", fontsize=15, fontweight="bold", y=0.995)
+    if has_s2:
+        s2_ep = [h["stage2_epoch"] for h in s2_history]
+        s2_loss = [h["train_loss"] for h in s2_history]
+        s2_dice = [h.get("val_pixel_dice", 0.0) for h in s2_history]
+        s2_iou = [h.get("val_pixel_iou", 0.0) for h in s2_history]
+        s2_vauc = [h.get("val_video_auc", 0.0) for h in s2_history]
+
+        ax5 = axes[0, 2]
+        ax5.plot(s2_ep, s2_loss, "o-", color="#1f77b4", linewidth=2.2, markersize=6, label="Stage 2 Train Loss")
+        ax5.set_title("E) Stage 2 Lokalizasyon Kaybı (Donuk Omurga)", fontsize=12, fontweight="bold")
+        ax5.set_xlabel("Stage 2 Epoch", fontsize=11)
+        ax5.set_ylabel("Loss", fontsize=11)
+        ax5.set_xticks(s2_ep)
+        ax5.legend(loc="upper right", frameon=True)
+        ax5.grid(True, linestyle="--", alpha=0.6)
+
+        ax6 = axes[1, 2]
+        ax6.plot(s2_ep, s2_dice, "o-", color="#2ca02c", linewidth=2.2, markersize=6, label="Val PixDice")
+        ax6.plot(s2_ep, s2_iou, "s--", color="#ff7f0e", linewidth=2.0, markersize=5, label="Val PixIoU")
+        ax6.plot(s2_ep, s2_vauc, "^:", color="#9467bd", linewidth=1.8, markersize=5, label="Val V-AUC (Sabit)")
+        best_s2 = int(np.argmax(s2_dice))
+        ax6.scatter([s2_ep[best_s2]], [s2_dice[best_s2]], color="#d62728", s=110, zorder=5, label=f"En İyi Dice: {s2_dice[best_s2]:.4f}")
+        ax6.set_title("F) Stage 2 Lokalizasyon Doğrulama", fontsize=12, fontweight="bold")
+        ax6.set_xlabel("Stage 2 Epoch", fontsize=11)
+        ax6.set_ylabel("Skor", fontsize=11)
+        ax6.set_xticks(s2_ep)
+        ax6.legend(loc="lower right", frameon=True, fontsize=9)
+        ax6.grid(True, linestyle="--", alpha=0.6)
+
+    suptitle = title or f"PHD-Net Eğitim Dinamikleri ({data.get('model', 'phdnet').upper()} - {data.get('ablation', 'full')})"
+    fig.suptitle(suptitle, fontsize=15, fontweight="bold", y=0.995)
     plt.tight_layout()
     output_path.parent.mkdir(parents=True, exist_ok=True)
     plt.savefig(output_path, bbox_inches="tight")
@@ -179,20 +197,14 @@ def plot_training_curves(
     print(f"[OK] Kayıp ve metrik eğrisi kaydedildi: {output_path}")
 
 
-# ==============================================================================
-# 2. Çoklu Protokol Ampirik ROC Eğrileri Çizimi
-# ==============================================================================
-
 def plot_all_roc_curves(
     eval_report_path: Optional[Path] = None,
     output_path: Optional[Path] = None,
     roc_data_path: Optional[Path] = None,
 ) -> None:
-    """Tüm protokollerin ampirik Video-Level ROC eğrilerini 'outputs/logs/roc_data_<model>_<ablation>.npz' dosyasından yükleyip çizer."""
     if output_path is None:
         output_path = PROJECT_ROOT / "outputs" / "figures" / "roc_curves.png"
 
-    # 1. Ampirik ROC .npz dosyasını bul veya doğrula
     if roc_data_path is None or not Path(roc_data_path).is_file():
         candidates = [
             PROJECT_ROOT / "outputs" / "logs" / "roc_data_phdnet_full.npz",
@@ -216,7 +228,6 @@ def plot_all_roc_curves(
     print(f"Ampirik ROC verisi yükleniyor: {roc_data_path}")
     data = np.load(roc_data_path, allow_pickle=True)
 
-    # Verileri oku
     fpr_comb = data.get("p1_comb_fpr", data.get("p1_combined_fpr"))
     tpr_comb = data.get("p1_comb_tpr", data.get("p1_combined_tpr"))
     auc_comb = float(data.get("p1_comb_auc", data.get("p1_combined_auc", 0.5)))
@@ -247,11 +258,9 @@ def plot_all_roc_curves(
     auc_celeb = float(data.get("p3_celebdf_auc", data.get("p3_celeb_auc", 0.5)))
     eer_celeb = float(data.get("p3_celebdf_eer", data.get("p3_celeb_eer", 0.5)))
 
-    # Matplotlib stil
     plt.style.use("seaborn-v0_8-whitegrid" if "seaborn-v0_8-whitegrid" in plt.style.available else "default")
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15, 6.5), dpi=300)
 
-    # Panel 1: Protokol 1 (FF++ Sıkıştırma Dayanıklılığı: c23 vs c40 vs Birleşik)
     if fpr_comb is not None and tpr_comb is not None:
         ax1.plot(fpr_comb, tpr_comb, color="#1f77b4", linewidth=2.5, label=f"Birleşik (c23 + c40) [AUC = {auc_comb:.4f}, EER = {eer_comb:.4f}]")
     if fpr_c40 is not None and tpr_c40 is not None:
@@ -260,7 +269,6 @@ def plot_all_roc_curves(
         ax1.plot(fpr_c23, tpr_c23, color="#2ca02c", linewidth=2.0, linestyle=":", label=f"c23 Hafif Sıkıştırma [AUC = {auc_c23:.4f}, EER = {eer_c23:.4f}]")
     ax1.plot([0, 1], [0, 1], color="gray", linestyle="-.", alpha=0.7, label="Rastgele Tahmin (AUC = 0.50)")
 
-    # EER Noktası İşareti (c40 için)
     if fpr_c40 is not None and tpr_c40 is not None and len(fpr_c40) > 0:
         eer_idx = int(np.nanargmin(np.abs(fpr_c40 - (1.0 - tpr_c40))))
         ax1.scatter([fpr_c40[eer_idx]], [tpr_c40[eer_idx]], color="#d62728", s=100, zorder=5, label=f"c40 EER Noktası ({fpr_c40[eer_idx]:.2f})")
@@ -273,7 +281,6 @@ def plot_all_roc_curves(
     ax1.legend(loc="lower right", frameon=True)
     ax1.grid(True, linestyle="--", alpha=0.6)
 
-    # Panel 2: Protokol 2 & 3 (Sıfır-Atış Genelleme: DFD, FaceShifter, Celeb-DF v2)
     if fpr_dfd is not None and tpr_dfd is not None:
         ax2.plot(fpr_dfd, tpr_dfd, color="#ff7f0e", linewidth=2.2, label=f"DeepFakeDetection (DFD) [AUC = {auc_dfd:.4f}, EER = {eer_dfd:.4f}]")
     if fpr_celeb is not None and tpr_celeb is not None:
@@ -302,10 +309,6 @@ def plot_all_roc_curves(
     print(f"[OK] Ampirik ROC eğrileri grafiği kaydedildi: {output_path}")
 
 
-# ==============================================================================
-# 3. QPC ve HER Ampirik Saçılım (Scatter / Dispersion) Grafiği
-# ==============================================================================
-
 def plot_qpc_her_scatter(
     output_path: Path,
     manifest_path: Optional[Path] = None,
@@ -316,7 +319,6 @@ def plot_qpc_her_scatter(
     cache_features_path: Optional[Path] = None,
     device: Optional[torch.device] = None,
 ) -> None:
-    """Gerçek ve Sahte Yüzler İçin Kuaterniyon Faz Dispersiyonu (QPC) vs Harmonik Enerji Oranı (HER) ampirik saçılım grafiği."""
     if cache_features_path is None:
         cache_features_path = PROJECT_ROOT / "outputs" / "logs" / "qpc_her_features.npz"
 
@@ -338,7 +340,6 @@ def plot_qpc_her_scatter(
             print(f"[UYARI] Öznitelik önbelleği okunamadı ({e}), yeniden hesaplanacak.")
 
     if not loaded_from_cache:
-        # 1. Manifest Dosyasını Oku
         if manifest_path is None:
             manifest_path = PROJECT_ROOT / "data" / "processed_faces" / "manifest_ffpp.json"
         manifest_path = Path(manifest_path)
@@ -357,7 +358,6 @@ def plot_qpc_her_scatter(
 
         base_dir = manifest_path.parent
 
-        # 2. FF++ Test Ayrımı Filtreleme
         splits = build_or_load_ffpp_splits(splits_path=splits_path)
         test_split = splits.get("test", {})
 
@@ -380,7 +380,6 @@ def plot_qpc_her_scatter(
             print("[UYARI] Test ayrımında geçerli yüz dosyası bulunamadı!")
             return
 
-        # 3. 4 Gruba Ayır ve Dengele (seed=42)
         rng = random.Random(seed)
 
         real_c23_pool = [it for it in test_items if it.get("label") == 0 and it.get("compression") == "c23"]
@@ -394,7 +393,6 @@ def plot_qpc_her_scatter(
         sample_real_c23 = real_c23_pool[:n_samples_per_group]
         sample_real_c40 = real_c40_pool[:n_samples_per_group]
 
-        # Sahte örnekleri manipülasyonlar arasında dengeli örnekle
         def balance_fake_pool(pool: List[Dict[str, Any]], target_n: int) -> List[Dict[str, Any]]:
             by_manip = defaultdict(list)
             for it in pool:
@@ -408,7 +406,6 @@ def plot_qpc_her_scatter(
             sampled = []
             for m in manips:
                 sampled.extend(by_manip[m][:per_manip])
-            # Kalan varsa rastgele tamamla
             if len(sampled) < target_n:
                 rem_pool = [it for it in pool if it not in sampled]
                 rng.shuffle(rem_pool)
@@ -420,7 +417,6 @@ def plot_qpc_her_scatter(
 
         print(f"Örneklenen kümeler: real_c23={len(sample_real_c23)}, real_c40={len(sample_real_c40)}, fake_c23={len(sample_fake_c23)}, fake_c40={len(sample_fake_c40)}")
 
-        # 4. QPC ve HER Özniteliklerini Hesapla
         if device is None:
             device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         print(f"QPC ve HER hesaplama cihazı: {device}")
@@ -457,7 +453,6 @@ def plot_qpc_her_scatter(
         fake_c23_disp, fake_c23_her = extract_group(sample_fake_c23)
         fake_c40_disp, fake_c40_her = extract_group(sample_fake_c40)
 
-        # Önbelleğe kaydet
         cache_features_path.parent.mkdir(parents=True, exist_ok=True)
         np.savez(
             cache_features_path,
@@ -472,7 +467,6 @@ def plot_qpc_her_scatter(
         )
         print(f"Ampirik öznitelikler önbelleğe kaydedildi: {cache_features_path}")
 
-    # 5. Ampirik Grup İstatistikleri (Ortalama ve Medyan)
     r23_m = (float(np.mean(real_c23_disp)), float(np.mean(real_c23_her)))
     r40_m = (float(np.mean(real_c40_disp)), float(np.mean(real_c40_her)))
     f23_m = (float(np.mean(fake_c23_disp)), float(np.mean(fake_c23_her)))
@@ -486,23 +480,19 @@ def plot_qpc_her_scatter(
     print(f"Ampirik Grup Ortalamaları: Gerçek c23={r23_m}, Gerçek c40={r40_m}, Sahte c23={f23_m}, Sahte c40={f40_m}")
     print(f"Ampirik Grup Medyanları  : Gerçek c23={r23_med}, Gerçek c40={r40_med}, Sahte c23={f23_med}, Sahte c40={f40_med}")
 
-    # 6. Grafik Çizimi
     plt.style.use("seaborn-v0_8-whitegrid" if "seaborn-v0_8-whitegrid" in plt.style.available else "default")
     fig, ax = plt.subplots(figsize=(11, 8), dpi=300)
 
-    # Ampirik Saçılım Noktaları
     ax.scatter(real_c23_disp, real_c23_her, color="#1f77b4", alpha=0.50, s=35, edgecolors="none", label="Gerçek Yüzler (c23)")
     ax.scatter(real_c40_disp, real_c40_her, color="#17becf", alpha=0.45, s=35, marker="^", edgecolors="none", label="Gerçek Yüzler (c40)")
     ax.scatter(fake_c23_disp, fake_c23_her, color="#d62728", alpha=0.50, s=35, edgecolors="none", label="Sahte Yüzler (c23)")
     ax.scatter(fake_c40_disp, fake_c40_her, color="#ff7f0e", alpha=0.45, s=35, marker="s", edgecolors="none", label="Sahte Yüzler (c40)")
 
-    # Ampirik Grup Ortalamaları (Centroids)
     ax.scatter([r23_m[0]], [r23_m[1]], color="#0b3c5d", marker="X", s=150, edgecolors="white", linewidth=1.5, zorder=6, label=f"Gerçek c23 Ort. ({r23_m[0]:.3f}, {r23_m[1]:.3f})")
     ax.scatter([r40_m[0]], [r40_m[1]], color="#008080", marker="X", s=150, edgecolors="white", linewidth=1.5, zorder=6, label=f"Gerçek c40 Ort. ({r40_m[0]:.3f}, {r40_m[1]:.3f})")
     ax.scatter([f23_m[0]], [f23_m[1]], color="#8b0000", marker="X", s=150, edgecolors="white", linewidth=1.5, zorder=6, label=f"Sahte c23 Ort. ({f23_m[0]:.3f}, {f23_m[1]:.3f})")
     ax.scatter([f40_m[0]], [f40_m[1]], color="#cc5500", marker="X", s=150, edgecolors="white", linewidth=1.5, zorder=6, label=f"Sahte c40 Ort. ({f40_m[0]:.3f}, {f40_m[1]:.3f})")
 
-    # Ampirik Ayrıştırma Karar Sınırı (LDA ile)
     all_real_x = np.concatenate([real_c23_disp, real_c40_disp])
     all_real_y = np.concatenate([real_c23_her, real_c40_her])
     all_fake_x = np.concatenate([fake_c23_disp, fake_c40_disp])
@@ -548,15 +538,10 @@ def plot_qpc_her_scatter(
     print(f"[OK] Ampirik QPC-HER saçılım grafiği kaydedildi: {output_path}")
 
 
-# ==============================================================================
-# 4. Çoklu Model ve Ablasyon Karşılaştırma Grafiği
-# ==============================================================================
-
 def plot_ablation_comparison(
     logs_dir: Optional[Path] = None,
     output_path: Optional[Path] = None,
 ) -> None:
-    """Tüm 6 modelin (PHD-Net Full + 5 ablasyon) ampirik metriklerini 4 panelli grafik olarak görselleştirir."""
     if logs_dir is None:
         logs_dir = PROJECT_ROOT / "outputs" / "logs"
     if output_path is None:
@@ -589,7 +574,6 @@ def plot_ablation_comparison(
     models = [k for k in ablation_keys if k in reports]
     names = [display_names[ablation_keys.index(k)] for k in models]
 
-    # Metrikleri çıkar
     p1_comb_auc = [reports[k]["protocol_1_within_dataset_ffpp"]["combined_c23_c40"]["video_metrics"]["auc"] for k in models]
     p1_c23_auc = [reports[k]["protocol_1_within_dataset_ffpp"]["compression_c23"]["video_metrics"]["auc"] for k in models]
     p1_c40_auc = [reports[k]["protocol_1_within_dataset_ffpp"]["compression_c40"]["video_metrics"]["auc"] for k in models]
@@ -604,13 +588,11 @@ def plot_ablation_comparison(
     latencies = [reports[k].get("inference_speed_benchmark", {}).get("fast_detection_no_mask", {}).get("median_ms", 0.0) for k in models]
     fps_list = [reports[k].get("inference_speed_benchmark", {}).get("fast_detection_no_mask", {}).get("fps", 0.0) for k in models]
 
-    # Çizim
     plt.style.use("seaborn-v0_8-whitegrid" if "seaborn-v0_8-whitegrid" in plt.style.available else "default")
     fig, axes = plt.subplots(2, 2, figsize=(15, 11), dpi=300)
     x = np.arange(len(models))
     bar_width = 0.26
 
-    # Panel A: Protokol 1 FF++ Within-Dataset (Video-AUC)
     ax1 = axes[0, 0]
     ax1.bar(x - bar_width, p1_c23_auc, width=bar_width, color="#2ca02c", label="c23 (Hafif Sıkıştırma)", alpha=0.9)
     ax1.bar(x, p1_comb_auc, width=bar_width, color="#1f77b4", label="Birleşik (c23 + c40)", alpha=0.9)
@@ -623,7 +605,6 @@ def plot_ablation_comparison(
     ax1.legend(loc="lower left", frameon=True)
     ax1.grid(True, linestyle="--", alpha=0.5)
 
-    # Panel B: Sıfır-Atış Genelleme (Video-AUC)
     ax2 = axes[0, 1]
     ax2.bar(x - bar_width, p2_fs_auc, width=bar_width, color="#8c564b", label="FaceShifter (Cross-Manip)", alpha=0.9)
     ax2.bar(x, p2_dfd_auc, width=bar_width, color="#ff7f0e", label="DFD (Cross-Manip)", alpha=0.9)
@@ -636,7 +617,6 @@ def plot_ablation_comparison(
     ax2.legend(loc="lower left", frameon=True)
     ax2.grid(True, linestyle="--", alpha=0.5)
 
-    # Panel C: Hata Oranları (EER %)
     ax3 = axes[1, 0]
     bw2 = 0.35
     ax3.bar(x - bw2 / 2, p1_c40_eer, width=bw2, color="#d62728", label="FF++ c40 EER (%)", alpha=0.85)
@@ -649,7 +629,6 @@ def plot_ablation_comparison(
     ax3.legend(loc="upper left", frameon=True)
     ax3.grid(True, linestyle="--", alpha=0.5)
 
-    # Panel D: Çıkarım Gecikmesi ve Hız (RTX 5080)
     ax4 = axes[1, 1]
     color_lat = "#17becf"
     color_fps = "#e377c2"
@@ -674,29 +653,36 @@ def plot_ablation_comparison(
 
 
 if __name__ == "__main__":
-    figures_dir = PROJECT_ROOT / "outputs" / "figures"
-    logs_dir = PROJECT_ROOT / "outputs" / "logs"
+    parser = argparse.ArgumentParser(description="PHD-Net Görselleştirme Betiği")
+    parser.add_argument("--history", type=str, default=None, help="Tek bir eğitim geçmişi JSON dosyası için kayıp grafiği çiz")
+    parser.add_argument("--output", type=str, default=None, help="Tek grafik çıktı PNG yolu (--history ile)")
+    parser.add_argument("--title", type=str, default=None, help="Grafik üst başlığı (--history ile)")
+    cli_args = parser.parse_args()
 
-    # 1. Eğitim Kayıp Eğrileri
-    plot_training_curves(
-        history_json_path=logs_dir / "train_history_phdnet_full.json",
-        output_path=figures_dir / "training_loss_curves.png",
-    )
+    if cli_args.history:
+        hist_p = Path(cli_args.history)
+        out_p = Path(cli_args.output) if cli_args.output else (hist_p.parent.parent / "figures" / "loss_curves.png")
+        plot_training_curves(history_json_path=hist_p, output_path=out_p, title=cli_args.title)
+    else:
+        figures_dir = PROJECT_ROOT / "outputs" / "figures"
+        logs_dir = PROJECT_ROOT / "outputs" / "logs"
 
-    # 2. ROC Eğrileri
-    plot_all_roc_curves(
-        eval_report_path=logs_dir / "evaluation_report_full.json" if (logs_dir / "evaluation_report_full.json").is_file() else logs_dir / "evaluation_report.json",
-        output_path=figures_dir / "roc_curves.png",
-        roc_data_path=logs_dir / "roc_data_phdnet_full.npz",
-    )
+        plot_training_curves(
+            history_json_path=logs_dir / "train_history_phdnet_full.json",
+            output_path=figures_dir / "training_loss_curves.png",
+        )
 
-    # 3. QPC vs HER Saçılım Grafiği
-    plot_qpc_her_scatter(
-        output_path=figures_dir / "her_qpc_scatter.png",
-    )
+        plot_all_roc_curves(
+            eval_report_path=logs_dir / "evaluation_report_full.json" if (logs_dir / "evaluation_report_full.json").is_file() else logs_dir / "evaluation_report.json",
+            output_path=figures_dir / "roc_curves.png",
+            roc_data_path=logs_dir / "roc_data_phdnet_full.npz",
+        )
 
-    # 4. Çoklu Model ve Ablasyon Karşılaştırma Grafiği
-    plot_ablation_comparison(
-        logs_dir=logs_dir,
-        output_path=figures_dir / "ablation_comparison.png",
-    )
+        plot_qpc_her_scatter(
+            output_path=figures_dir / "her_qpc_scatter.png",
+        )
+
+        plot_ablation_comparison(
+            logs_dir=logs_dir,
+            output_path=figures_dir / "ablation_comparison.png",
+        )

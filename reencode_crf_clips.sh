@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Sıkıştırma ve görsel doğrulama analizleri için salt-okunur datasets/ videolarından geçici
-# libx264 CRF {0, 18, 23, 32, 40} kopyalarını outputs/tmp_crf/ altına üretir.
-# NOT: datasets/ dizinine kesinlikle yazılmaz (:ro mount).
 set -euo pipefail
 
 KOD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

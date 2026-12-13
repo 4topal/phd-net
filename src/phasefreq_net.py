@@ -1,33 +1,3 @@
-"""PHD-Net (Phase-Harmonic Discrepancy Network) İki Dallı Mimari, Kayıplar ve GPU Benchmark.
-
-Mimari Özeti:
-1. Dal 1 — Uzamsal-Faz Kolu (`Spatial-Phase Branch`):
-   - Pretrained EdgeNeXt-XS (`edgenext_xs` / `edgenext_x_small`) omurgası (timm)
-   - ImageNet normalizasyonu YALNIZCA spatial_backbone öncesinde uygulanır; QPC ve DCT [0, 1] RGB alır.
-   - `PhaseAttentionGate` (QPC haritası ile 56x56 aşamasında uzamsal-faz dikkat kapılaması)
-   - Downstream aşamalar (28x28 ve 14x14) faz modülasyonlu öznitelik haritalarını ardışık işler.
-2. Dal 2 — Sıkıştırma-İnvaryant Harmonik Kolu (`Harmonic Branch`):
-   - `BlockDCT8x8` -> `HarmonicEnergyRatio` (HER) -> `LearnableFreqGate` (LFG: 28x28 ve 14x14)
-3. Dinamik Frekans-Uzamsal Kalibrasyon (`DFSC` Füzyon) & Hiyerarşik Köprü:
-   - 28x28 (64->160) ve 14x14 (100->352) ölçeklerinde çift-yönlü çapraz kapılama (cross-gating).
-   - `bridge_28_to_14`: `fused_28` özniteliklerini `fused_14` üzerine bağlayan Stride-2 DWConv köprüsü.
-4. Çok Görevli Çıktı Başlıkları:
-   - Başlık 1: Ortak Boyun (`shared_neck: 352 -> 256`) üzerinden ikili sınıflandırma logiti (`logits: (B, 1)`)
-     ve L2-normalize kontrastif gömme (`z_ccm: (B, 128)`).
-   - Başlık 2: QPC sınır rehberlikli adli lokalizasyon maskesi logiti (`mask_logits: (B, 1, 224, 224)`),
-     `compute_mask=False` seçeneğiyle hafifletilebilir.
-
-Kontrastif Kayıp Tanımı (`CrossManipulationContrastiveLoss` — `L_CCM`):
-   Birim hiperküre `S^{d-1}` üzerindeki L2-normalize gömmeler `{z_i}_{i=1}^B` ve etiketler
-   `y_i in {0 (gerçek), 1 (sahte)}` için:
-     - Gerçek yüz hiperküresel başlık terimi (`L_real`):
-       `L_real = mean_{i != j, y_i = y_j = 0} relu(real_margin - <z_i, z_j>)^2`
-       (Gerçek yüzleri tek bir 0D noktaya çökertmeden hiperküresel başlık içinde toplar.)
-     - Gerçek-Sahte marjlı itme terimi (`L_sep`):
-       Karesel menteşe (hinge) marjı + sıcaklık ölçekli Log-Sum-Exp hard-negative itme terimi.
-     - Toplam: `L_CCM = L_real + L_sep`.
-"""
-
 from __future__ import annotations
 
 import json
@@ -47,7 +17,6 @@ try:
     import timm
     from timm.models import register_model
 
-    # 'edgenext_xs' takma adını timm model havuzuna otomatik kaydet
     if hasattr(timm, "list_models") and "edgenext_xs" not in timm.list_models("*edgenext*"):
         def edgenext_xs(pretrained: bool = False, **kwargs: Any) -> Any:
             return timm.create_model("edgenext_x_small", pretrained=pretrained, **kwargs)
@@ -58,11 +27,11 @@ except Exception:
 try:
     from frequency_extractor import ClassicalFrequencyExtractor
     from learnable_freq_gate import BlockDCT8x8, LearnableFreqGate
-    from phase_congruency import PhaseAttentionGate, QuaternionPhaseCongruency
+    from phase_congruency import MonochromePhaseCongruency, PhaseAttentionGate, QuaternionPhaseCongruency
 except ImportError:
     from src.frequency_extractor import ClassicalFrequencyExtractor
     from src.learnable_freq_gate import BlockDCT8x8, LearnableFreqGate
-    from src.phase_congruency import PhaseAttentionGate, QuaternionPhaseCongruency
+    from src.phase_congruency import MonochromePhaseCongruency, PhaseAttentionGate, QuaternionPhaseCongruency
 
 logger = logging.getLogger("phdnet")
 KOD_ROOT = Path(__file__).resolve().parents[1]
@@ -70,7 +39,6 @@ DEFAULT_BENCHMARK_PATH = KOD_ROOT / "outputs" / "logs" / "benchmark.json"
 
 
 class MultiScaleDWBlock(nn.Module):
-    """EdgeNeXt / RepVGG esinli hafif çok-ölçekli derinlemesine ayrılabilir evrişim bloğu."""
 
     def __init__(self, dim: int, expand_ratio: float = 3.0) -> None:
         super().__init__()
@@ -78,7 +46,6 @@ class MultiScaleDWBlock(nn.Module):
         half = dim // 2
         rem = dim - half
 
-        # İki paralel derinlemesine çekirdek (3x3 yerel kenar + 5x5 geniş bağlam)
         self.dw_3x3 = nn.Conv2d(half, half, kernel_size=3, padding=1, groups=half, bias=False)
         self.dw_5x5 = nn.Conv2d(rem, rem, kernel_size=5, padding=2, groups=rem, bias=False)
         self.bn_dw = nn.BatchNorm2d(dim)
@@ -101,7 +68,6 @@ class MultiScaleDWBlock(nn.Module):
 
 
 class DownsampleStage(nn.Module):
-    """Uzamsal çözünürlüğü yarıya indiren geçiş + `depth` adet `MultiScaleDWBlock`."""
 
     def __init__(self, in_dim: int, out_dim: int, depth: int, expand_ratio: float = 3.0) -> None:
         super().__init__()
@@ -119,7 +85,6 @@ class DownsampleStage(nn.Module):
 
 
 class DynamicFreqSpatialCalibration(nn.Module):
-    """Dinamik Frekans-Uzamsal Kalibrasyon (DFSC) çift-yönlü füzyon modülü."""
 
     def __init__(self, spatial_dim: int, freq_dim: int, out_dim: int, use_cross_gating: bool = True) -> None:
         super().__init__()
@@ -130,7 +95,6 @@ class DynamicFreqSpatialCalibration(nn.Module):
             nn.SiLU(inplace=True),
         )
         if use_cross_gating:
-            # Kanal-uzamsal karşılıklı kalibrasyon kapıları (sıfır-ilklendirmeli artık füzyon)
             self.s_to_f_gate = nn.Sequential(
                 nn.AdaptiveAvgPool2d(1),
                 nn.Conv2d(spatial_dim, spatial_dim // 4, kernel_size=1),
@@ -168,13 +132,17 @@ class DynamicFreqSpatialCalibration(nn.Module):
 
 
 class LocalizationHead(nn.Module):
-    """Çok ölçekli adli lokalizasyon ısı haritası çözücüsü (14x14 + 28x28 + 56x56 -> 224x224 maske logiti).
 
-    Hafif derinlemesine ayrılabilir FPN + QPC Sınır Rehberliği (`qpc_map`) ile 112x112 aşamasında kenar kapılaması.
-    """
-
-    def __init__(self, in_dim_14: int, skip_dim_28: int, skip_dim_56: int = 32, mid_dim: int = 96) -> None:
+    def __init__(
+        self,
+        in_dim_14: int,
+        skip_dim_28: int,
+        skip_dim_56: int = 32,
+        mid_dim: int = 96,
+        use_edge_guide: bool = True,
+    ) -> None:
         super().__init__()
+        self.use_edge_guide = use_edge_guide
         self.up_14_to_28 = nn.Sequential(
             nn.Conv2d(in_dim_14, mid_dim, kernel_size=1, bias=False),
             nn.BatchNorm2d(mid_dim),
@@ -236,7 +204,7 @@ class LocalizationHead(nn.Module):
         x = self.decode_56(torch.cat([x, s56], dim=1))
         x = F.interpolate(x, scale_factor=2.0, mode="bilinear", align_corners=False)
         feat_112 = self.decode_112(x)
-        if qpc_map is not None:
+        if self.use_edge_guide and qpc_map is not None:
             qpc_112 = F.adaptive_max_pool2d(qpc_map, feat_112.shape[-2:])
             feat_112 = feat_112 * (1.0 + self.edge_guide(qpc_112))
         logits_112 = self.final_conv(feat_112)
@@ -244,31 +212,23 @@ class LocalizationHead(nn.Module):
 
 
 class PHDNetPreprocessor(nn.Module):
-    """QPC ve 8x8 Blok DCT ön işleme hattı."""
 
-    def __init__(self) -> None:
+    def __init__(self, use_monochrome_pc: bool = False) -> None:
         super().__init__()
-        self.qpc = QuaternionPhaseCongruency()
+        self.use_monochrome_pc = use_monochrome_pc
+        self.qpc = MonochromePhaseCongruency() if use_monochrome_pc else QuaternionPhaseCongruency()
         self.block_dct = BlockDCT8x8(block_size=8)
 
     @torch.no_grad()
     def forward(self, rgb: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
         qpc_map = self.qpc(rgb)
+        if qpc_map.shape[1] == 1:
+            qpc_map = qpc_map.repeat(1, 3, 1, 1)
         dct_blocks = self.block_dct(rgb)
         return qpc_map, dct_blocks
 
 
 class PHDNet(nn.Module):
-    """PHD-Net (Phase-Harmonic Discrepancy Network) ana modeli.
-
-    Ablasyon Desteği (`ablation_mode`):
-      - "full": Varsayılan tam PHD-Net modeli
-      - "no_qpc": QPC dikkat kapısını atlar (s_56_gated = s_56, phase_attn = None)
-      - "no_lfg": Frekans özelliklerini sıfır tensörlerle değiştirir (yalnızca uzamsal kol)
-      - "no_dfsc": DFSC çapraz kapılamasını kaldırıp doğrudan toplama (s + freq_proj) uygular
-      - "classical_freq": Klasik FFT + DCT istatistiklerini (ClassicalFrequencyExtractor) kullanır
-      - "no_ccm": Kontrastif kayıp ağırlığı olmadan eğitim için mimari mod
-    """
 
     localization_head_status: str = "REQUIRES_GROUND_TRUTH_MASKS"
 
@@ -282,23 +242,24 @@ class PHDNet(nn.Module):
         pretrained: Optional[bool] = None,
         drop_path_rate: float = 0.1,
         dropout: float = 0.2,
-        # Geriye dönük uyumluluk argümanları
+        freq_drop_prob: float = 0.20,
+        disable_her: bool = False,
+        disable_edge_guide: bool = False,
         stem_dim: Optional[int] = None,
         stage_dims: Optional[Tuple[int, int, int]] = None,
         stage_depths: Optional[Tuple[int, int, int]] = None,
         expand_ratio: Optional[float] = None,
     ) -> None:
         super().__init__()
-        valid_modes = {"full", "no_qpc", "no_lfg", "no_dfsc", "classical_freq", "no_ccm"}
+        valid_modes = {"full", "no_qpc", "no_lfg", "no_dfsc", "classical_freq", "no_ccm", "monochrome_pc"}
         if ablation_mode not in valid_modes:
             raise ValueError(f"Geçersiz ablation_mode: {ablation_mode}. Desteklenenler: {valid_modes}")
         self.ablation_mode = ablation_mode
-        self.preprocessor = PHDNetPreprocessor()
+        self.preprocessor = PHDNetPreprocessor(use_monochrome_pc=(ablation_mode == "monochrome_pc"))
 
         if pretrained is not None:
             use_pretrained_backbone = pretrained
 
-        # ImageNet Normalizasyon Sabitleri (YALNIZCA spatial_backbone girişi için)
         self.register_buffer(
             "imagenet_mean",
             torch.tensor([0.485, 0.456, 0.406], dtype=torch.float32).view(1, 3, 1, 1),
@@ -310,7 +271,6 @@ class PHDNet(nn.Module):
             persistent=False,
         )
 
-        # 1. Dal: Uzamsal-Faz Kolu (timm edgenext_xs omurgası)
         model_name = "edgenext_xs"
         if hasattr(timm, "is_model") and not timm.is_model(model_name) and timm.is_model("edgenext_x_small"):
             model_name = "edgenext_x_small"
@@ -343,17 +303,15 @@ class PHDNet(nn.Module):
             )
 
         feature_channels = self.spatial_backbone.feature_info.channels()
-        # EdgeNeXt-XS aşama kanal boyutları: [32, 64, 100] (56x56, 28x28, 14x14)
-        c_56 = feature_channels[0]   # 32
-        c_28 = feature_channels[1]   # 64
-        c_14 = feature_channels[2]   # 100
+        c_56 = feature_channels[0]
+        c_28 = feature_channels[1]
+        c_14 = feature_channels[2]
 
         if self.ablation_mode != "no_qpc":
             self.phase_gate = PhaseAttentionGate(spatial_channels=c_56, qpc_channels=3, hidden_channels=32)
         else:
             self.phase_gate = None
 
-        # 2. Dal: Sıkıştırma-İnvaryant Harmonik Kolu (DCT -> HER -> LFG) veya Klasik Frekans Ablasyonu
         if self.ablation_mode == "classical_freq":
             self.freq_branch = None
             self.classical_extractor = ClassicalFrequencyExtractor(low_max=low_max, mid_max=mid_max)
@@ -377,15 +335,15 @@ class PHDNet(nn.Module):
                 out_channels_14=160,
                 low_max=low_max,
                 mid_max=mid_max,
+                freq_drop_prob=freq_drop_prob,
+                disable_her=disable_her,
             )
             self.classical_extractor = None
 
-        # Dinamik Frekans-Uzamsal Kalibrasyon (DFSC)
         use_cg = self.ablation_mode != "no_dfsc"
         self.dfsc_28 = DynamicFreqSpatialCalibration(spatial_dim=c_28, freq_dim=96, out_dim=160, use_cross_gating=use_cg)
         self.dfsc_14 = DynamicFreqSpatialCalibration(spatial_dim=c_14, freq_dim=160, out_dim=352, use_cross_gating=use_cg)
 
-        # 28->14 Köprü Bağlantısı (Stride-2 DWConv 160 -> 160 + PWConv 160 -> 352)
         self.bridge_28_to_14 = nn.Sequential(
             nn.Conv2d(160, 160, kernel_size=3, stride=2, padding=1, groups=160, bias=False),
             nn.BatchNorm2d(160),
@@ -394,7 +352,6 @@ class PHDNet(nn.Module):
             nn.BatchNorm2d(352),
         )
 
-        # Ortak Kontrastif Boyun (`shared_neck: 352 -> 256`) + Sınıflandırma + Kontrastif Gömme
         self.global_pool = nn.AdaptiveAvgPool2d(1)
         self.shared_neck = nn.Sequential(
             nn.Linear(352, 256, bias=False),
@@ -414,11 +371,15 @@ class PHDNet(nn.Module):
             nn.Linear(128, 1),
         )
 
-        # Başlık 2: Adli Lokalizasyon Isı Haritası
-        self.localization_head = LocalizationHead(in_dim_14=352, skip_dim_28=160, skip_dim_56=c_56, mid_dim=96)
+        self.localization_head = LocalizationHead(
+            in_dim_14=352,
+            skip_dim_28=160,
+            skip_dim_56=c_56,
+            mid_dim=96,
+            use_edge_guide=(not disable_edge_guide),
+        )
 
     def classify_from_pooled(self, pooled: torch.Tensor) -> torch.Tensor:
-        """`pooled` `(B, 352)` özniteliğinden `shared_neck` + `classifier` ile logit üretir."""
         return self.classifier(self.shared_neck(pooled))
 
     def forward(
@@ -428,27 +389,16 @@ class PHDNet(nn.Module):
         dct_blocks: Optional[torch.Tensor] = None,
         compute_mask: bool = True,
     ) -> Dict[str, Any]:
-        """İleri yayılım.
-
-        Ön işleme (`qpc_map`, `dct_blocks`) dışarıdan verildiğinde yalnızca sinir ağı katmanlarını çalıştırır;
-        verilmediğinde `self.preprocessor` ile otomatik hesaplar.
-        `compute_mask=False` seçildiğinde çıkarım hızlandırması için `localization_head` atlanır.
-        """
-        # Ön işleme (gerekiyorsa ham [0, 1] RGB tensöründen hesaplanır)
         if self.ablation_mode != "no_qpc" and qpc_map is None:
             qpc_map = self.preprocessor.qpc(rgb)
+        if qpc_map is not None and qpc_map.shape[1] == 1:
+            qpc_map = qpc_map.repeat(1, 3, 1, 1)
 
         if self.ablation_mode not in ("no_lfg", "classical_freq") and dct_blocks is None:
             dct_blocks = self.preprocessor.block_dct(rgb)
 
-        # 1. Uzamsal-Faz Kolu:
-        # YALNIZCA spatial_backbone girişi için ImageNet normalizasyonu uygulanır:
-        # QPC, BlockDCT8x8 ve ClassicalFrequencyExtractor [0, 1] ham RGB tensörünü almaya devam eder.
         rgb_norm = (rgb - self.imagenet_mean) / self.imagenet_std
 
-        # Önceden eğitilmiş edgenext_xs omurgasının aşamaları ardışık olarak koşturulur,
-        # böylece 56x56 çözünürlüğünde uygulanan PhaseAttentionGate downstream (28x28 ve 14x14)
-        # özniteliklerini de doğrudan modüle eder (atlama yapılmaz).
         if hasattr(self.spatial_backbone, "stem_0") and hasattr(self.spatial_backbone, "stages_0"):
             s_56 = self.spatial_backbone.stem_1(self.spatial_backbone.stem_0(rgb_norm))
             s_56 = self.spatial_backbone.stages_0(s_56)
@@ -467,7 +417,6 @@ class PHDNet(nn.Module):
             s_28 = self.spatial_backbone.stages_1(s_56_gated)
             s_14 = self.spatial_backbone.stages_2(s_28)
         else:
-            # Genel FeatureListNet sarmalayıcı yedeği
             feats = self.spatial_backbone(rgb_norm)
             s_56, s_28, s_14 = feats[0], feats[1], feats[2]
             if self.ablation_mode != "no_qpc" and self.phase_gate is not None:
@@ -481,7 +430,6 @@ class PHDNet(nn.Module):
                 s_56_gated = s_56
                 phase_attn = None
 
-        # 2. Harmonik Kol (veya Frekans Ablasyonu)
         b = rgb.shape[0]
         if self.ablation_mode == "no_lfg":
             f_28 = s_28.new_zeros(b, 96, s_28.shape[2], s_28.shape[3])
@@ -497,17 +445,14 @@ class PHDNet(nn.Module):
         else:
             f_28, f_14, her_stats = self.freq_branch(dct_blocks=dct_blocks)
 
-        # 3. DFSC Füzyon + Kusur 4: bridge_28_to_14
         fused_28 = self.dfsc_28(s_28, f_28)
         fused_14 = self.dfsc_14(s_14, f_14) + self.bridge_28_to_14(fused_28)
 
-        # 4. Başlık 1: Ortak Boyun -> Sınıflandırma + Kontrastif Gömme
         pooled = self.global_pool(fused_14).flatten(1)
         neck = self.shared_neck(pooled)
         logits = self.classifier(neck)
         z_ccm = F.normalize(self.contrastive_head(neck), p=2, dim=-1)
 
-        # 5. Başlık 2: Lokalizasyon Maskesi (compute_mask=True ise)
         if compute_mask:
             mask_logits = self.localization_head(
                 fused_14,
@@ -532,7 +477,6 @@ class PHDNet(nn.Module):
 
 
 class DiceLoss(nn.Module):
-    """Piksel düzeyinde manipülasyon maskesi için yumuşatılmış Dice kaybı."""
 
     def __init__(self, smooth: float = 1.0) -> None:
         super().__init__()
@@ -557,21 +501,6 @@ def _soft_dice_probs(probs: torch.Tensor, targets: torch.Tensor, smooth: float =
 
 
 class CrossManipulationContrastiveLoss(nn.Module):
-    """Çapraz Manipülasyon Kontrastif Kaybı (`L_CCM`).
-
-    L2-normalize gömmeler `z_i in S^{d-1}` ve ikili etiketler `y_i in {0: gerçek, 1: sahte}` için:
-    1) Gerçek yüz hiperküresel başlık terimi (`L_real`):
-       `L_real = mean_{i != j, y_i = y_j = 0} relu(real_margin - z_i^T z_j)^2`
-       Gerçek yüz temsillerini tek bir 0D noktaya çökertmeden hiperküresel başlık (`real_margin = 0.65`)
-       içinde tutar.
-    2) Gerçek-Sahte marjlı ayrıştırma terimi (`L_sep`):
-       Karesel menteşe (hinge) marjı + sıcaklık ölçekli Log-Sum-Exp hard-negative itme terimi:
-       `hinge_sep = mean_{i in I_real, k in I_fake} relu(z_i^T z_k - margin)^2`
-       `hard_neg = temperature * log1p(mean(exp((z_i^T z_k - margin) / temperature)))`
-       `L_sep = hinge_sep + 0.5 * hard_neg`
-    3) Opsiyonel SBI-to-Dataset-Fake köprü terimi (`L_bridge`, `is_sbi` verildiğinde).
-    `L_CCM = L_real + L_sep + L_bridge`.
-    """
 
     def __init__(
         self,
@@ -624,14 +553,6 @@ class CrossManipulationContrastiveLoss(nn.Module):
 
 
 class PHDNetMultiTaskLoss(nn.Module):
-    """PHD-Net çok görevli kayıp sarmalayıcısı: `L_BCE + lambda_1 * L_Loc + lambda_2 * L_CCM`.
-
-    `mask_targets=None` veya `outputs["mask_logits"] is None` verildiğinde yerelleştirme kaybı
-    hesaplanmaz ve çıktıda `dice_evaluated=False` olarak raporlanır.
-    `has_mask` tensörü sağlandığında yalnızca `has_mask == True` olan örnekler için kısmi yerelleştirme
-    kaybı (`0.45 * WBCE + 0.40 * Tversky + 0.15 * BoundaryDice`) hesaplanır.
-    `label_smoothing`: İkili BCE kaybı için etiket yumuşatma (`y_smooth = y * (1 - eps) + 0.5 * eps`).
-    """
 
     def __init__(
         self,
@@ -643,6 +564,7 @@ class PHDNetMultiTaskLoss(nn.Module):
         label_smoothing: float = 0.05,
         lambda_rrr: float = 0.02,
         lambda_weak_mask: float = 0.02,
+        loc_loss_mode: str = "composite",
     ) -> None:
         super().__init__()
         self.bce = nn.BCEWithLogitsLoss()
@@ -655,6 +577,7 @@ class PHDNetMultiTaskLoss(nn.Module):
         self.label_smoothing = label_smoothing
         self.lambda_rrr = lambda_rrr
         self.lambda_weak_mask = lambda_weak_mask
+        self.loc_loss_mode = loc_loss_mode
 
     def forward(
         self,
@@ -729,24 +652,32 @@ class PHDNetMultiTaskLoss(nn.Module):
                 m_targets = mask_targets.float()
 
             if m_logits is not None and m_targets is not None:
-                b_gt = (F.max_pool2d(m_targets, 5, 1, 2) + F.max_pool2d(-m_targets, 5, 1, 2)).clamp(0.0, 1.0)
-                w_pix = 1.0 + 1.0 * m_targets + 3.0 * b_gt
-                l_wbce = (w_pix * F.binary_cross_entropy_with_logits(m_logits, m_targets, reduction="none")).mean()
                 pos_mask = m_targets.flatten(1).sum(dim=1) > 0
-                if pos_mask.any():
-                    probs_pos = torch.sigmoid(m_logits[pos_mask])
-                    targets_pos = m_targets[pos_mask]
-                    probs_f = probs_pos.flatten(1)
-                    targets_f = targets_pos.flatten(1)
-                    tp = (probs_f * targets_f).sum(dim=1)
-                    fp = (probs_f * (1.0 - targets_f)).sum(dim=1)
-                    fn = ((1.0 - probs_f) * targets_f).sum(dim=1)
-                    l_tversky = (1.0 - (tp + 1.0) / (tp + 0.4 * fp + 0.6 * fn + 1.0)).mean()
-                    b_gt_pos = b_gt[pos_mask]
-                    l_bdice = _soft_dice_probs(probs_pos * b_gt_pos, b_gt_pos, smooth=1.0)
-                    l_loc = 0.45 * l_wbce + 0.40 * l_tversky + 0.15 * l_bdice
+                if self.loc_loss_mode == "bce_dice":
+                    l_bce_m = F.binary_cross_entropy_with_logits(m_logits, m_targets)
+                    if pos_mask.any():
+                        l_dice_m = self.dice(m_logits[pos_mask], m_targets[pos_mask])
+                        l_loc = 0.50 * l_bce_m + 0.50 * l_dice_m
+                    else:
+                        l_loc = l_bce_m
                 else:
-                    l_loc = l_wbce
+                    b_gt = (F.max_pool2d(m_targets, 5, 1, 2) + F.max_pool2d(-m_targets, 5, 1, 2)).clamp(0.0, 1.0)
+                    w_pix = 1.0 + 1.0 * m_targets + 3.0 * b_gt
+                    l_wbce = (w_pix * F.binary_cross_entropy_with_logits(m_logits, m_targets, reduction="none")).mean()
+                    if pos_mask.any():
+                        probs_pos = torch.sigmoid(m_logits[pos_mask])
+                        targets_pos = m_targets[pos_mask]
+                        probs_f = probs_pos.flatten(1)
+                        targets_f = targets_pos.flatten(1)
+                        tp = (probs_f * targets_f).sum(dim=1)
+                        fp = (probs_f * (1.0 - targets_f)).sum(dim=1)
+                        fn = ((1.0 - probs_f) * targets_f).sum(dim=1)
+                        l_tversky = (1.0 - (tp + 1.0) / (tp + 0.4 * fp + 0.6 * fn + 1.0)).mean()
+                        b_gt_pos = b_gt[pos_mask]
+                        l_bdice = _soft_dice_probs(probs_pos * b_gt_pos, b_gt_pos, smooth=1.0)
+                        l_loc = 0.45 * l_wbce + 0.40 * l_tversky + 0.15 * l_bdice
+                    else:
+                        l_loc = l_wbce
                 total = (total + self.lambda_dice * l_loc) if total is not None else (self.lambda_dice * l_loc)
                 dice_val = float(l_loc.detach().item())
                 dice_eval = True
@@ -807,7 +738,6 @@ class PHDNetMultiTaskLoss(nn.Module):
 
 
 def count_parameters(model: nn.Module) -> Tuple[int, int]:
-    """`(toplam_parametre, eğitilebilir_parametre)` sayılarını döndürür."""
     total = sum(p.numel() for p in model.parameters())
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     return total, trainable
@@ -820,7 +750,6 @@ def collect_environment_info(
     warmup: int,
     runs: int,
 ) -> Dict[str, Any]:
-    """Çalışma ortamı meta verilerini toplar."""
     gpu_name = torch.cuda.get_device_name(device) if device.type == "cuda" else "CPU"
     total_vram_mb = (
         round(torch.cuda.get_device_properties(device).total_memory / (1024**2), 2)
@@ -850,7 +779,6 @@ def measure_callable_latency(
     warmup: int = 50,
     runs: int = 250,
 ) -> Dict[str, float]:
-    """GPU (CUDA Event) veya CPU üzerinde ısınma + `runs` tekrar ile gecikme ve tepe VRAM ölçer."""
     if runs < 200:
         raise ValueError(f"Benchmark protokolü gereği runs >= 200 olmalıdır (verilen={runs}).")
 
@@ -906,7 +834,6 @@ def update_benchmark_json(
     env_info: Dict[str, Any],
     json_path: Path = DEFAULT_BENCHMARK_PATH,
 ) -> Dict[str, Any]:
-    """`benchmark.json` dosyasını mevcut diğer model sonuçlarını silmeden günceller."""
     json_path.parent.mkdir(parents=True, exist_ok=True)
     payload: Dict[str, Any] = {}
     if json_path.is_file():
@@ -926,7 +853,6 @@ def run_phdnet_benchmark(
     runs: int = 250,
     json_path: Path = DEFAULT_BENCHMARK_PATH,
 ) -> Dict[str, Any]:
-    """PHD-Net için ön işleme (QPC/DCT), saf model ve uçtan uca GPU benchmark'ını çalıştırır."""
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     dtype = torch.float32
     input_shape = (1, 3, 224, 224)
@@ -938,14 +864,12 @@ def run_phdnet_benchmark(
     with torch.no_grad():
         qpc_pre, dct_pre = model.preprocessor(rgb)
 
-    # 1. Ön işleme bileşenlerini ayrı ölçümleme (QPC, DCT, QPC+DCT)
     qpc_metrics = measure_callable_latency(lambda: model.preprocessor.qpc(rgb), device, warmup=warmup, runs=runs)
     dct_metrics = measure_callable_latency(
         lambda: model.preprocessor.block_dct(rgb), device, warmup=warmup, runs=runs
     )
     prep_metrics = measure_callable_latency(lambda: model.preprocessor(rgb), device, warmup=warmup, runs=runs)
 
-    # 2. Sinir ağı ileri yayılım ölçümü (önceden hesaplanmış QPC ve DCT ile)
     model_only_metrics = measure_callable_latency(
         lambda: model(rgb, qpc_map=qpc_pre, dct_blocks=dct_pre, compute_mask=True),
         device,
@@ -959,7 +883,6 @@ def run_phdnet_benchmark(
         runs=runs,
     )
 
-    # 3. Uçtan uca (QPC + DCT + Model) ölçümü
     end_to_end_metrics = measure_callable_latency(
         lambda: model(rgb, compute_mask=True), device, warmup=warmup, runs=runs
     )
@@ -1029,17 +952,14 @@ if __name__ == "__main__":
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Cihaz: {dev}")
 
-    # 1. Çok görevli kayıp ve geri yayılım doğrulaması (dfsc_28 gradyanı)
     net_test = PHDNet(use_pretrained_backbone=False).to(dev)
     criterion = PHDNetMultiTaskLoss(lambda_dice=1.0, lambda_ccm=0.5, label_smoothing=0.05)
     sample_rgb = torch.rand(4, 3, 224, 224, device=dev)
     sample_labels = torch.tensor([0, 0, 1, 1], device=dev)
 
-    # compute_mask=False ile test
     out_dict_nomask = net_test(sample_rgb, compute_mask=False)
     assert out_dict_nomask["mask_logits"] is None, "compute_mask=False iken mask_logits None olmalıdır!"
 
-    # mask_targets=None iken geri yayılım
     out_dict = net_test(sample_rgb, compute_mask=True)
     loss_dict = criterion(out_dict, sample_labels, mask_targets=None)
     loss_dict["total_loss"].backward()
@@ -1057,7 +977,6 @@ if __name__ == "__main__":
     )
     print(f"[OK] dfsc_28 gradyan normu: {grad_norm_dfsc28:.6f} > 0")
 
-    # 2. Kısmi Maske Denetimi Doğrulaması (has_mask=[True, False, True, False])
     net_test.zero_grad()
     sample_masks = torch.zeros(4, 1, 224, 224, device=dev)
     sample_masks[0, :, 50:150, 50:150] = 1.0
@@ -1075,14 +994,12 @@ if __name__ == "__main__":
         f"(dice_evaluated={loss_masked['dice_evaluated']})"
     )
 
-    # has_mask tümü False testi
     has_mask_all_false = torch.tensor([False, False, False, False], device=dev)
     loss_all_false = criterion(out_masked, sample_labels, mask_targets=sample_masks, has_mask=has_mask_all_false)
     assert loss_all_false["dice_evaluated"] is False, "has_mask tümü False iken dice_evaluated False olmalı!"
     assert loss_all_false["dice_loss"] is None, "has_mask tümü False iken dice_loss None olmalı!"
     print("[OK] Kısmi Maske Tümü False Doğrulandı (Dice devre dışı bırakıldı).")
 
-    # 3. Ablasyon Modları Doğrulaması (6 mod: full, no_qpc, no_lfg, no_dfsc, classical_freq, no_ccm)
     print("\n--- Ablasyon Modları Doğrulaması ---")
     ablation_modes = ["full", "no_qpc", "no_lfg", "no_dfsc", "classical_freq", "no_ccm"]
     for mode in ablation_modes:
@@ -1100,7 +1017,6 @@ if __name__ == "__main__":
     if dev.type == "cuda":
         torch.cuda.empty_cache()
 
-    # 4. Benchmark Doğrulaması
     print("\n--- Benchmark Örneği ---")
     report = run_phdnet_benchmark(warmup=5, runs=200, json_path=DEFAULT_BENCHMARK_PATH)
     p = report["parameters"]

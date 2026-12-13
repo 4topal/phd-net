@@ -1,5 +1,3 @@
-"""Shared project paths, including locally configured dataset storage."""
-
 from __future__ import annotations
 
 import os
@@ -9,12 +7,6 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
 def get_datasets_root() -> Path:
-    """Return the dataset directory configured for this machine.
-
-    ``PHD_NET_DATASETS`` takes precedence. By default, datasets live in the
-    repository's ``datasets`` directory. A sibling ``datasets`` directory is
-    also recognized for compatibility with the previous repository layout.
-    """
     configured = os.environ.get("PHD_NET_DATASETS")
     if configured:
         return Path(configured).expanduser().resolve()
@@ -31,11 +23,6 @@ def get_datasets_root() -> Path:
 
 
 def get_ffpp_root() -> Path:
-    """Return the FF++ dataset directory configured for this machine.
-
-    Checks ``PHD_NET_FFPP`` environment variable, then
-    ``get_datasets_root() / "FF_Dataset"``, then ``Path("D:/FF_Dataset")``.
-    """
     configured = os.environ.get("PHD_NET_FFPP")
     if configured:
         return Path(configured).expanduser().resolve()
@@ -52,11 +39,6 @@ def get_ffpp_root() -> Path:
 
 
 def get_celebdf_root() -> Path:
-    """Return the Celeb-DF v2 dataset directory configured for this machine.
-
-    Checks ``PHD_NET_CELEBDF`` environment variable, then candidate roots
-    (preferring one that contains ``List_of_testing_videos.txt``).
-    """
     configured = os.environ.get("PHD_NET_CELEBDF")
     if configured:
         return Path(configured).expanduser().resolve()

@@ -1,0 +1,203 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 430" width="960" height="430" font-family="Arial, Helvetica, 'Segoe UI', sans-serif">
+  <rect x="0" y="0" width="960" height="430" fill="#FFFFFF" rx="8"/>
+  <rect x="1" y="1" width="958" height="428" fill="none" stroke="#E2E8F0" stroke-width="1.5" rx="8"/>
+  <text x="480.0" y="30" text-anchor="middle" font-size="17" font-weight="700" fill="#0F172A">Pertürbasyon Dayanıklılık Aşınma Eğrileri (Robustness Degradation Curves)</text>
+  <text x="480.0" y="50" text-anchor="middle" font-size="11.5" fill="#475569">Bozulma Şiddetine Göre AUC (%) Değişimi — Klasik Uzamsal Omurga vs. Frekans / Sağlamlaştırılmış Model</text>
+  <rect x="68" y="90" width="255" height="235" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="195.5" y="80" text-anchor="middle" font-size="12" font-weight="700" fill="#0F172A">(A) Gauss Bulanıklığı (Gaussian Blur)</text>
+  <rect x="68" y="90" width="255" height="70.5" fill="#ECFDF5" opacity="0.75"/>
+  <line x1="68" y1="325.0" x2="323" y2="325.0" stroke="#64748B" stroke-width="1" stroke-dasharray="6,3"/>
+  <text x="60" y="329.0" text-anchor="end" font-size="10.5" fill="#475569">50%</text>
+  <line x1="68" y1="278.0" x2="323" y2="278.0" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="60" y="282.0" text-anchor="end" font-size="10.5" fill="#475569">60%</text>
+  <line x1="68" y1="231.0" x2="323" y2="231.0" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="60" y="235.0" text-anchor="end" font-size="10.5" fill="#475569">70%</text>
+  <line x1="68" y1="184.0" x2="323" y2="184.0" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="60" y="188.0" text-anchor="end" font-size="10.5" fill="#475569">80%</text>
+  <line x1="68" y1="137.0" x2="323" y2="137.0" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="60" y="141.0" text-anchor="end" font-size="10.5" fill="#475569">90%</text>
+  <line x1="68" y1="90.0" x2="323" y2="90.0" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="60" y="94.0" text-anchor="end" font-size="10.5" fill="#475569">100%</text>
+  <text x="20" y="207.5" text-anchor="middle" font-size="12" font-weight="600" fill="#0F172A" transform="rotate(-90 20 207.5)">AUC (%)</text>
+  <line x1="82.0" y1="90" x2="82.0" y2="325" stroke="#E2E8F0" stroke-width="0.8" stroke-dasharray="3,3"/>
+  <line x1="82.0" y1="325" x2="82.0" y2="329" stroke="#0F172A" stroke-width="1"/>
+  <text x="82.0" y="342" text-anchor="middle" font-size="10.5" fill="#475569">0</text>
+  <line x1="127.4" y1="90" x2="127.4" y2="325" stroke="#E2E8F0" stroke-width="0.8" stroke-dasharray="3,3"/>
+  <line x1="127.4" y1="325" x2="127.4" y2="329" stroke="#0F172A" stroke-width="1"/>
+  <text x="127.4" y="342" text-anchor="middle" font-size="10.5" fill="#475569">1</text>
+  <line x1="172.8" y1="90" x2="172.8" y2="325" stroke="#E2E8F0" stroke-width="0.8" stroke-dasharray="3,3"/>
+  <line x1="172.8" y1="325" x2="172.8" y2="329" stroke="#0F172A" stroke-width="1"/>
+  <text x="172.8" y="342" text-anchor="middle" font-size="10.5" fill="#475569">2</text>
+  <line x1="218.2" y1="90" x2="218.2" y2="325" stroke="#E2E8F0" stroke-width="0.8" stroke-dasharray="3,3"/>
+  <line x1="218.2" y1="325" x2="218.2" y2="329" stroke="#0F172A" stroke-width="1"/>
+  <text x="218.2" y="342" text-anchor="middle" font-size="10.5" fill="#475569">3</text>
+  <line x1="263.6" y1="90" x2="263.6" y2="325" stroke="#E2E8F0" stroke-width="0.8" stroke-dasharray="3,3"/>
+  <line x1="263.6" y1="325" x2="263.6" y2="329" stroke="#0F172A" stroke-width="1"/>
+  <text x="263.6" y="342" text-anchor="middle" font-size="10.5" fill="#475569">4</text>
+  <line x1="309.0" y1="90" x2="309.0" y2="325" stroke="#E2E8F0" stroke-width="0.8" stroke-dasharray="3,3"/>
+  <line x1="309.0" y1="325" x2="309.0" y2="329" stroke="#0F172A" stroke-width="1"/>
+  <text x="309.0" y="342" text-anchor="middle" font-size="10.5" fill="#475569">5</text>
+  <text x="195.5" y="361" text-anchor="middle" font-size="11.5" font-weight="600" fill="#0F172A">Bulanıklık Şiddet Seviyesi (0–5)</text>
+  <polyline fill="none" stroke="#D55E00" stroke-width="2.8" points="82.0,103.2 127.4,109.7 172.8,118.7 218.2,130.0 263.6,140.8 309.0,152.0"/>
+  <circle cx="82.0" cy="103.2" r="3.6" fill="#D55E00" stroke="#FFFFFF" stroke-width="1"/>
+  <circle cx="127.4" cy="109.7" r="3.6" fill="#D55E00" stroke="#FFFFFF" stroke-width="1"/>
+  <circle cx="172.8" cy="118.7" r="3.6" fill="#D55E00" stroke="#FFFFFF" stroke-width="1"/>
+  <circle cx="218.2" cy="130.0" r="3.6" fill="#D55E00" stroke="#FFFFFF" stroke-width="1"/>
+  <circle cx="263.6" cy="140.8" r="3.6" fill="#D55E00" stroke="#FFFFFF" stroke-width="1"/>
+  <circle cx="309.0" cy="152.0" r="3.6" fill="#D55E00" stroke="#FFFFFF" stroke-width="1"/>
+  <polyline fill="none" stroke="#0072B2" stroke-width="2.2" points="82.0,108.8 127.4,122.0 172.8,139.8 218.2,160.0 263.6,179.3 309.0,197.2"/>
+  <rect x="78.8" y="105.6" width="6.4" height="6.4" fill="#0072B2" stroke="#FFFFFF" stroke-width="1"/>
+  <rect x="124.2" y="118.8" width="6.4" height="6.4" fill="#0072B2" stroke="#FFFFFF" stroke-width="1"/>
+  <rect x="169.6" y="136.6" width="6.4" height="6.4" fill="#0072B2" stroke="#FFFFFF" stroke-width="1"/>
+  <rect x="215.0" y="156.8" width="6.4" height="6.4" fill="#0072B2" stroke="#FFFFFF" stroke-width="1"/>
+  <rect x="260.4" y="176.1" width="6.4" height="6.4" fill="#0072B2" stroke="#FFFFFF" stroke-width="1"/>
+  <rect x="305.8" y="194.0" width="6.4" height="6.4" fill="#0072B2" stroke="#FFFFFF" stroke-width="1"/>
+  <polyline fill="none" stroke="#E69F00" stroke-width="2.0" stroke-dasharray="6,3" points="82.0,111.2 127.4,146.4 172.8,186.3 218.2,221.1 263.6,246.0 309.0,266.2"/>
+  <polygon points="82.0,107.2 78.2,114.4 85.8,114.4" fill="#E69F00" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polygon points="127.4,142.4 123.6,149.6 131.2,149.6" fill="#E69F00" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polygon points="172.8,182.3 169.0,189.5 176.6,189.5" fill="#E69F00" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polygon points="218.2,217.1 214.4,224.3 222.0,224.3" fill="#E69F00" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polygon points="263.6,242.0 259.8,249.2 267.4,249.2" fill="#E69F00" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polygon points="309.0,262.2 305.2,269.4 312.8,269.4" fill="#E69F00" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polyline fill="none" stroke="#CC79A7" stroke-width="2.2" stroke-dasharray="4,3" points="82.0,106.9 127.4,225.4 172.8,311.8 218.2,322.2 263.6,324.1 309.0,324.5"/>
+  <polygon points="82.0,102.7 86.2,106.9 82.0,111.1 77.8,106.9" fill="#CC79A7" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polygon points="127.4,221.2 131.6,225.4 127.4,229.6 123.2,225.4" fill="#CC79A7" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polygon points="172.8,307.6 177.0,311.8 172.8,316.0 168.6,311.8" fill="#CC79A7" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polygon points="218.2,318.0 222.4,322.2 218.2,326.4 214.0,322.2" fill="#CC79A7" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polygon points="263.6,319.9 267.8,324.1 263.6,328.3 259.4,324.1" fill="#CC79A7" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polygon points="309.0,320.3 313.2,324.5 309.0,328.7 304.8,324.5" fill="#CC79A7" stroke="#FFFFFF" stroke-width="0.9"/>
+  <circle cx="172.8" cy="311.8" r="7" fill="none" stroke="#CC79A7" stroke-width="1.4" stroke-dasharray="2,2"/>
+  <text x="184.8" y="297.8" font-size="9.5" font-weight="600" fill="#CC79A7">Seviye 2: %50 bandına çöküş</text>
+  <text x="315" y="105" text-anchor="end" font-size="9.5" font-weight="600" fill="#10B981">%85+ Sağlamlık Bandı</text>
+  <rect x="368" y="90" width="255" height="235" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="495.5" y="80" text-anchor="middle" font-size="12" font-weight="700" fill="#0F172A">(B) Gauss Gürültüsü (Gaussian Noise)</text>
+  <rect x="368" y="90" width="255" height="70.5" fill="#ECFDF5" opacity="0.75"/>
+  <line x1="368" y1="325.0" x2="623" y2="325.0" stroke="#64748B" stroke-width="1" stroke-dasharray="6,3"/>
+  <line x1="368" y1="278.0" x2="623" y2="278.0" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <line x1="368" y1="231.0" x2="623" y2="231.0" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <line x1="368" y1="184.0" x2="623" y2="184.0" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <line x1="368" y1="137.0" x2="623" y2="137.0" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <line x1="368" y1="90.0" x2="623" y2="90.0" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <line x1="382.0" y1="90" x2="382.0" y2="325" stroke="#E2E8F0" stroke-width="0.8" stroke-dasharray="3,3"/>
+  <line x1="382.0" y1="325" x2="382.0" y2="329" stroke="#0F172A" stroke-width="1"/>
+  <text x="382.0" y="342" text-anchor="middle" font-size="10.5" fill="#475569">0</text>
+  <line x1="427.4" y1="90" x2="427.4" y2="325" stroke="#E2E8F0" stroke-width="0.8" stroke-dasharray="3,3"/>
+  <line x1="427.4" y1="325" x2="427.4" y2="329" stroke="#0F172A" stroke-width="1"/>
+  <text x="427.4" y="342" text-anchor="middle" font-size="10.5" fill="#475569">1</text>
+  <line x1="472.8" y1="90" x2="472.8" y2="325" stroke="#E2E8F0" stroke-width="0.8" stroke-dasharray="3,3"/>
+  <line x1="472.8" y1="325" x2="472.8" y2="329" stroke="#0F172A" stroke-width="1"/>
+  <text x="472.8" y="342" text-anchor="middle" font-size="10.5" fill="#475569">2</text>
+  <line x1="518.2" y1="90" x2="518.2" y2="325" stroke="#E2E8F0" stroke-width="0.8" stroke-dasharray="3,3"/>
+  <line x1="518.2" y1="325" x2="518.2" y2="329" stroke="#0F172A" stroke-width="1"/>
+  <text x="518.2" y="342" text-anchor="middle" font-size="10.5" fill="#475569">3</text>
+  <line x1="563.6" y1="90" x2="563.6" y2="325" stroke="#E2E8F0" stroke-width="0.8" stroke-dasharray="3,3"/>
+  <line x1="563.6" y1="325" x2="563.6" y2="329" stroke="#0F172A" stroke-width="1"/>
+  <text x="563.6" y="342" text-anchor="middle" font-size="10.5" fill="#475569">4</text>
+  <line x1="609.0" y1="90" x2="609.0" y2="325" stroke="#E2E8F0" stroke-width="0.8" stroke-dasharray="3,3"/>
+  <line x1="609.0" y1="325" x2="609.0" y2="329" stroke="#0F172A" stroke-width="1"/>
+  <text x="609.0" y="342" text-anchor="middle" font-size="10.5" fill="#475569">5</text>
+  <text x="495.5" y="361" text-anchor="middle" font-size="11.5" font-weight="600" fill="#0F172A">Gürültü Şiddet Seviyesi (0–5)</text>
+  <polyline fill="none" stroke="#D55E00" stroke-width="2.8" points="382.0,103.2 427.4,113.0 472.8,123.8 518.2,135.1 563.6,146.4 609.0,157.2"/>
+  <circle cx="382.0" cy="103.2" r="3.6" fill="#D55E00" stroke="#FFFFFF" stroke-width="1"/>
+  <circle cx="427.4" cy="113.0" r="3.6" fill="#D55E00" stroke="#FFFFFF" stroke-width="1"/>
+  <circle cx="472.8" cy="123.8" r="3.6" fill="#D55E00" stroke="#FFFFFF" stroke-width="1"/>
+  <circle cx="518.2" cy="135.1" r="3.6" fill="#D55E00" stroke="#FFFFFF" stroke-width="1"/>
+  <circle cx="563.6" cy="146.4" r="3.6" fill="#D55E00" stroke="#FFFFFF" stroke-width="1"/>
+  <circle cx="609.0" cy="157.2" r="3.6" fill="#D55E00" stroke="#FFFFFF" stroke-width="1"/>
+  <polyline fill="none" stroke="#0072B2" stroke-width="2.2" points="382.0,108.8 427.4,125.2 472.8,145.5 518.2,165.2 563.6,186.3 609.0,205.6"/>
+  <rect x="378.8" y="105.6" width="6.4" height="6.4" fill="#0072B2" stroke="#FFFFFF" stroke-width="1"/>
+  <rect x="424.2" y="122.0" width="6.4" height="6.4" fill="#0072B2" stroke="#FFFFFF" stroke-width="1"/>
+  <rect x="469.6" y="142.3" width="6.4" height="6.4" fill="#0072B2" stroke="#FFFFFF" stroke-width="1"/>
+  <rect x="515.0" y="162.0" width="6.4" height="6.4" fill="#0072B2" stroke="#FFFFFF" stroke-width="1"/>
+  <rect x="560.4" y="183.2" width="6.4" height="6.4" fill="#0072B2" stroke="#FFFFFF" stroke-width="1"/>
+  <rect x="605.8" y="202.4" width="6.4" height="6.4" fill="#0072B2" stroke="#FFFFFF" stroke-width="1"/>
+  <polyline fill="none" stroke="#E69F00" stroke-width="2.0" stroke-dasharray="6,3" points="382.0,111.2 427.4,153.9 472.8,197.2 518.2,233.3 563.6,262.0 609.0,278.9"/>
+  <polygon points="382.0,107.2 378.2,114.4 385.8,114.4" fill="#E69F00" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polygon points="427.4,149.9 423.6,157.1 431.2,157.1" fill="#E69F00" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polygon points="472.8,193.2 469.0,200.4 476.6,200.4" fill="#E69F00" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polygon points="518.2,229.3 514.4,236.5 522.0,236.5" fill="#E69F00" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polygon points="563.6,258.0 559.8,265.2 567.4,265.2" fill="#E69F00" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polygon points="609.0,274.9 605.2,282.1 612.8,282.1" fill="#E69F00" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polyline fill="none" stroke="#CC79A7" stroke-width="2.2" stroke-dasharray="4,3" points="382.0,106.9 427.4,238.1 472.8,316.1 518.2,323.1 563.6,324.5 609.0,325.0"/>
+  <polygon points="382.0,102.7 386.2,106.9 382.0,111.1 377.8,106.9" fill="#CC79A7" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polygon points="427.4,233.9 431.6,238.1 427.4,242.2 423.2,238.1" fill="#CC79A7" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polygon points="472.8,311.9 477.0,316.1 472.8,320.3 468.6,316.1" fill="#CC79A7" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polygon points="518.2,318.9 522.4,323.1 518.2,327.3 514.0,323.1" fill="#CC79A7" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polygon points="563.6,320.3 567.8,324.5 563.6,328.7 559.4,324.5" fill="#CC79A7" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polygon points="609.0,320.8 613.2,325.0 609.0,329.2 604.8,325.0" fill="#CC79A7" stroke="#FFFFFF" stroke-width="0.9"/>
+  <circle cx="472.8" cy="316.1" r="7" fill="none" stroke="#CC79A7" stroke-width="1.4" stroke-dasharray="2,2"/>
+  <text x="484.8" y="302.1" font-size="9.5" font-weight="600" fill="#CC79A7">Seviye 2: %50 bandına çöküş</text>
+  <text x="615" y="105" text-anchor="end" font-size="9.5" font-weight="600" fill="#10B981">%85+ Sağlamlık Bandı</text>
+  <rect x="668" y="90" width="255" height="235" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="795.5" y="80" text-anchor="middle" font-size="12" font-weight="700" fill="#0F172A">(C) JPEG Sıkıştırma (Compression)</text>
+  <rect x="668" y="90" width="255" height="70.5" fill="#ECFDF5" opacity="0.75"/>
+  <line x1="668" y1="325.0" x2="923" y2="325.0" stroke="#64748B" stroke-width="1" stroke-dasharray="6,3"/>
+  <line x1="668" y1="278.0" x2="923" y2="278.0" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <line x1="668" y1="231.0" x2="923" y2="231.0" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <line x1="668" y1="184.0" x2="923" y2="184.0" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <line x1="668" y1="137.0" x2="923" y2="137.0" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <line x1="668" y1="90.0" x2="923" y2="90.0" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <line x1="682.0" y1="90" x2="682.0" y2="325" stroke="#E2E8F0" stroke-width="0.8" stroke-dasharray="3,3"/>
+  <line x1="682.0" y1="325" x2="682.0" y2="329" stroke="#0F172A" stroke-width="1"/>
+  <text x="682.0" y="342" text-anchor="middle" font-size="10.5" fill="#475569">100</text>
+  <line x1="727.4" y1="90" x2="727.4" y2="325" stroke="#E2E8F0" stroke-width="0.8" stroke-dasharray="3,3"/>
+  <line x1="727.4" y1="325" x2="727.4" y2="329" stroke="#0F172A" stroke-width="1"/>
+  <text x="727.4" y="342" text-anchor="middle" font-size="10.5" fill="#475569">80</text>
+  <line x1="772.8" y1="90" x2="772.8" y2="325" stroke="#E2E8F0" stroke-width="0.8" stroke-dasharray="3,3"/>
+  <line x1="772.8" y1="325" x2="772.8" y2="329" stroke="#0F172A" stroke-width="1"/>
+  <text x="772.8" y="342" text-anchor="middle" font-size="10.5" fill="#475569">60</text>
+  <line x1="818.2" y1="90" x2="818.2" y2="325" stroke="#E2E8F0" stroke-width="0.8" stroke-dasharray="3,3"/>
+  <line x1="818.2" y1="325" x2="818.2" y2="329" stroke="#0F172A" stroke-width="1"/>
+  <text x="818.2" y="342" text-anchor="middle" font-size="10.5" fill="#475569">40</text>
+  <line x1="863.6" y1="90" x2="863.6" y2="325" stroke="#E2E8F0" stroke-width="0.8" stroke-dasharray="3,3"/>
+  <line x1="863.6" y1="325" x2="863.6" y2="329" stroke="#0F172A" stroke-width="1"/>
+  <text x="863.6" y="342" text-anchor="middle" font-size="10.5" fill="#475569">20</text>
+  <line x1="909.0" y1="90" x2="909.0" y2="325" stroke="#E2E8F0" stroke-width="0.8" stroke-dasharray="3,3"/>
+  <line x1="909.0" y1="325" x2="909.0" y2="329" stroke="#0F172A" stroke-width="1"/>
+  <text x="909.0" y="342" text-anchor="middle" font-size="10.5" fill="#475569">10</text>
+  <text x="795.5" y="361" text-anchor="middle" font-size="11.5" font-weight="600" fill="#0F172A">Kalite Faktörü (QF 100 → 10)</text>
+  <polyline fill="none" stroke="#D55E00" stroke-width="2.8" points="682.0,103.2 727.4,109.3 772.8,117.7 818.2,128.5 863.6,142.2 909.0,155.3"/>
+  <circle cx="682.0" cy="103.2" r="3.6" fill="#D55E00" stroke="#FFFFFF" stroke-width="1"/>
+  <circle cx="727.4" cy="109.3" r="3.6" fill="#D55E00" stroke="#FFFFFF" stroke-width="1"/>
+  <circle cx="772.8" cy="117.7" r="3.6" fill="#D55E00" stroke="#FFFFFF" stroke-width="1"/>
+  <circle cx="818.2" cy="128.5" r="3.6" fill="#D55E00" stroke="#FFFFFF" stroke-width="1"/>
+  <circle cx="863.6" cy="142.2" r="3.6" fill="#D55E00" stroke="#FFFFFF" stroke-width="1"/>
+  <circle cx="909.0" cy="155.3" r="3.6" fill="#D55E00" stroke="#FFFFFF" stroke-width="1"/>
+  <polyline fill="none" stroke="#0072B2" stroke-width="2.2" points="682.0,108.8 727.4,120.6 772.8,136.5 818.2,155.8 863.6,175.5 909.0,193.4"/>
+  <rect x="678.8" y="105.6" width="6.4" height="6.4" fill="#0072B2" stroke="#FFFFFF" stroke-width="1"/>
+  <rect x="724.2" y="117.4" width="6.4" height="6.4" fill="#0072B2" stroke="#FFFFFF" stroke-width="1"/>
+  <rect x="769.6" y="133.3" width="6.4" height="6.4" fill="#0072B2" stroke="#FFFFFF" stroke-width="1"/>
+  <rect x="815.0" y="152.6" width="6.4" height="6.4" fill="#0072B2" stroke="#FFFFFF" stroke-width="1"/>
+  <rect x="860.4" y="172.3" width="6.4" height="6.4" fill="#0072B2" stroke="#FFFFFF" stroke-width="1"/>
+  <rect x="905.8" y="190.2" width="6.4" height="6.4" fill="#0072B2" stroke="#FFFFFF" stroke-width="1"/>
+  <polyline fill="none" stroke="#E69F00" stroke-width="2.0" stroke-dasharray="6,3" points="682.0,111.2 727.4,140.8 772.8,174.6 818.2,208.4 863.6,239.5 909.0,263.4"/>
+  <polygon points="682.0,107.2 678.2,114.4 685.8,114.4" fill="#E69F00" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polygon points="727.4,136.8 723.6,144.0 731.2,144.0" fill="#E69F00" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polygon points="772.8,170.6 769.0,177.8 776.6,177.8" fill="#E69F00" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polygon points="818.2,204.4 814.4,211.6 822.0,211.6" fill="#E69F00" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polygon points="863.6,235.5 859.8,242.7 867.4,242.7" fill="#E69F00" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polygon points="909.0,259.4 905.2,266.6 912.8,266.6" fill="#E69F00" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polyline fill="none" stroke="#CC79A7" stroke-width="2.2" stroke-dasharray="4,3" points="682.0,106.9 727.4,202.8 772.8,303.9 818.2,319.4 863.6,323.6 909.0,324.5"/>
+  <polygon points="682.0,102.7 686.2,106.9 682.0,111.1 677.8,106.9" fill="#CC79A7" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polygon points="727.4,198.6 731.6,202.8 727.4,207.0 723.2,202.8" fill="#CC79A7" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polygon points="772.8,299.7 777.0,303.9 772.8,308.1 768.6,303.9" fill="#CC79A7" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polygon points="818.2,315.2 822.4,319.4 818.2,323.6 814.0,319.4" fill="#CC79A7" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polygon points="863.6,319.4 867.8,323.6 863.6,327.8 859.4,323.6" fill="#CC79A7" stroke="#FFFFFF" stroke-width="0.9"/>
+  <polygon points="909.0,320.3 913.2,324.5 909.0,328.7 904.8,324.5" fill="#CC79A7" stroke="#FFFFFF" stroke-width="0.9"/>
+  <circle cx="772.8" cy="303.9" r="7" fill="none" stroke="#CC79A7" stroke-width="1.4" stroke-dasharray="2,2"/>
+  <text x="784.8" y="289.9" font-size="9.5" font-weight="600" fill="#CC79A7">Seviye 2: %50 bandına çöküş</text>
+  <text x="915" y="105" text-anchor="end" font-size="9.5" font-weight="600" fill="#10B981">%85+ Sağlamlık Bandı</text>
+  <line x1="55" y1="382" x2="81" y2="382" stroke="#D55E00" stroke-width="2.8"/>
+  <circle cx="68" cy="382" r="3.5" fill="#D55E00"/>
+  <text x="87" y="386" font-size="11" font-weight="600" fill="#0F172A">Frekans + Sağlamlaştırılmış (Önerilen)</text>
+  <line x1="345" y1="382" x2="371" y2="382" stroke="#0072B2" stroke-width="2.2"/>
+  <circle cx="358" cy="382" r="3.5" fill="#0072B2"/>
+  <text x="377" y="386" font-size="11" font-weight="600" fill="#0F172A">Frekans-Tabanlı Model</text>
+  <line x1="550" y1="382" x2="576" y2="382" stroke="#E69F00" stroke-width="2.0" stroke-dasharray="6,3"/>
+  <circle cx="563" cy="382" r="3.5" fill="#E69F00"/>
+  <text x="582" y="386" font-size="11" font-weight="600" fill="#0F172A">Veri Artırmalı Uzamsal CNN</text>
+  <line x1="755" y1="382" x2="781" y2="382" stroke="#CC79A7" stroke-width="2.2" stroke-dasharray="4,3"/>
+  <circle cx="768" cy="382" r="3.5" fill="#CC79A7"/>
+  <text x="787" y="386" font-size="11" font-weight="600" fill="#0F172A">Klasik Uzamsal Omurga (Baseline)</text>
+</svg>

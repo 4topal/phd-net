@@ -1,16 +1,3 @@
-"""8x8 Blok DCT, Harmonik Enerji Oranı (HER) ve Öğrenilebilir Frekans Kapısı (LFG).
-
-Bileşenler:
-1. `BlockDCT8x8`: Ortogonal 8x8 2B DCT-II ve ters IDCT-II dönüşümü.
-2. `build_dct_band_masks`: Parametrik bant sınırları (`low_max`, `mid_max`, `include_dc`) ile
-   düşük (`Omega_low`), orta (`Omega_mid`) ve yüksek (`Omega_high`) frekans alt-bant maskeleri.
-3. `HarmonicEnergyRatio`: Blok bazlı ve görüntü bazlı `HER = sum(|mid|) / (sum(|low|) + eps)`
-   ile düşük/orta/yüksek bant enerji haritaları.
-4. `LearnableFreqGate` (LFG): 8x8 DCT katsayılarını öğrenilebilir frekans kapıları ve HER
-   dikkat mekanizmasıyla modüle ederek PHD-Net'in 2. dalı (Harmonik Kol) için `28x28` ve `14x14`
-   frekans öznitelik haritaları üretir.
-"""
-
 from __future__ import annotations
 
 import math
@@ -22,7 +9,6 @@ import torch.nn.functional as F
 
 
 def _create_dct_matrix(block_size: int = 8, dtype: torch.dtype = torch.float32) -> torch.Tensor:
-    """Ortonormal 1B DCT-II dönüşüm matrisi `D` `(block_size, block_size)` oluşturur."""
     u = torch.arange(block_size, dtype=dtype).unsqueeze(1)
     x = torch.arange(block_size, dtype=dtype).unsqueeze(0)
     dct = torch.cos(math.pi * (2.0 * x + 1.0) * u / (2.0 * block_size))
@@ -39,16 +25,6 @@ def build_dct_band_masks(
     device: torch.device = torch.device("cpu"),
     dtype: torch.dtype = torch.float32,
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Manhattan frekans indeksi `k = u + v` üzerinden düşük/orta/yüksek 8x8 bant maskeleri üretir.
-
-    Args:
-        low_max: Düşük frekans bandı üst sınırı (`u + v <= low_max`).
-        mid_max: Orta frekans bandı üst sınırı (`low_max < u + v <= mid_max`).
-        include_dc: True ise `(0, 0)` DC bileşeni düşük banda dahil edilir; False ise hariç tutulur.
-        block_size: DCT blok boyutu (varsayılan 8 -> `u + v` aralığı `[0, 14]`).
-    Returns:
-        `(low_mask, mid_mask, high_mask)` — her biri `(block_size, block_size)` boyutlu `{0, 1}` tensör.
-    """
     max_freq = 2 * (block_size - 1)
     if not (0 <= low_max < mid_max < max_freq):
         raise ValueError(
@@ -67,7 +43,6 @@ def build_dct_band_masks(
 
 
 class BlockDCT8x8(nn.Module):
-    """Görüntüyü örtüşmeyen 8x8 bloklara ayırıp ortonormal 2B DCT-II uygular."""
 
     def __init__(self, block_size: int = 8) -> None:
         super().__init__()
@@ -75,7 +50,6 @@ class BlockDCT8x8(nn.Module):
         self.register_buffer("dct_mat", _create_dct_matrix(block_size), persistent=False)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """`(B, C, H, W)` -> `(B, C, H_b, W_b, 8, 8)` blok DCT katsayıları."""
         bs = self.block_size
         _, _, h, w = x.shape
         pad_h = (bs - (h % bs)) % bs
@@ -90,7 +64,6 @@ class BlockDCT8x8(nn.Module):
         return torch.einsum("ux,bcijxy,vy->bcijuv", dct_mat, blocks, dct_mat)
 
     def inverse(self, dct_blocks: torch.Tensor) -> torch.Tensor:
-        """`(B, C, H_b, W_b, 8, 8)` -> `(B, C, H_b*8, W_b*8)` ters 2B IDCT-II."""
         bs = self.block_size
         b, c, hb, wb, _, _ = dct_blocks.shape
         dct_mat = self.dct_mat.to(dtype=dct_blocks.dtype, device=dct_blocks.device)
@@ -99,11 +72,6 @@ class BlockDCT8x8(nn.Module):
 
 
 class HarmonicEnergyRatio(nn.Module):
-    """8x8 DCT blokları üzerinden Harmonik Enerji Oranı (`HER`) ve alt-bant enerjilerini hesaplar.
-
-    Tanım:
-        `HER = sum_{(u,v) in Omega_mid} |DCT(u,v)| / (sum_{(u,v) in Omega_low} |DCT(u,v)| + eps)`
-    """
 
     def __init__(
         self,
@@ -127,7 +95,6 @@ class HarmonicEnergyRatio(nn.Module):
         self.register_buffer("high_mask", high_m, persistent=False)
 
     def compute_from_dct_blocks(self, dct_blocks: torch.Tensor) -> Dict[str, torch.Tensor]:
-        """Önceden hesaplanmış `(B, C, H_b, W_b, 8, 8)` DCT bloklarından HER istatistiklerini üretir."""
         abs_dct = dct_blocks.abs()
         low_m = self.low_mask.to(dtype=abs_dct.dtype, device=abs_dct.device)
         mid_m = self.mid_mask.to(dtype=abs_dct.dtype, device=abs_dct.device)
@@ -153,7 +120,6 @@ class HarmonicEnergyRatio(nn.Module):
         }
 
     def forward(self, image: torch.Tensor) -> Dict[str, torch.Tensor]:
-        """`(B, C, H, W)` uzamsal görüntüden DCT bloklarını çıkarıp HER istatistiklerini döndürür."""
         dct_blocks = self.block_dct(image)
         out = self.compute_from_dct_blocks(dct_blocks)
         out["dct_blocks"] = dct_blocks
@@ -161,11 +127,6 @@ class HarmonicEnergyRatio(nn.Module):
 
 
 class LearnableFreqGate(nn.Module):
-    """Öğrenilebilir Frekans Kapılama (LFG) katmanı — PHD-Net 2. Dal (Harmonik Kol).
-
-    8x8 blok DCT katsayılarını öğrenilebilir frekans-bant kapıları ve HER haritasıyla birleştirip
-    `28x28` ve `14x14` çözünürlükte frekans öznitelikleri üretir.
-    """
 
     def __init__(
         self,
@@ -177,10 +138,12 @@ class LearnableFreqGate(nn.Module):
         include_dc: bool = False,
         eps: float = 1e-6,
         freq_drop_prob: float = 0.20,
+        disable_her: bool = False,
     ) -> None:
         super().__init__()
         self.in_channels = in_channels
         self.freq_drop_prob = freq_drop_prob
+        self.disable_her = disable_her
         self.her_calc = HarmonicEnergyRatio(
             low_max=low_max, mid_max=mid_max, include_dc=include_dc, eps=eps
         )
@@ -238,11 +201,6 @@ class LearnableFreqGate(nn.Module):
         rgb: Optional[torch.Tensor] = None,
         dct_blocks: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, torch.Tensor, Dict[str, torch.Tensor]]:
-        """`rgb` `(B, 3, 224, 224)` veya önceden hesaplanmış `dct_blocks` `(B, 3, 28, 28, 8, 8)` alır.
-
-        Returns:
-            `(feat_28, feat_14, her_stats)` üçlüsü.
-        """
         if dct_blocks is None:
             if rgb is None:
                 raise ValueError("`rgb` veya `dct_blocks` girdilerinden en az biri verilmelidir.")
@@ -284,6 +242,9 @@ class LearnableFreqGate(nn.Module):
 
         her_map = her_stats["her_map"]
         high_to_low = torch.log1p(her_stats["high_energy"]) - torch.log1p(her_stats["low_energy"])
+        if self.disable_her:
+            her_map = torch.zeros_like(her_map)
+            high_to_low = torch.zeros_like(high_to_low)
         band_stack = torch.cat(
             [
                 her_map,
@@ -297,8 +258,11 @@ class LearnableFreqGate(nn.Module):
 
         raw_in = torch.cat([flat_dct, band_stack], dim=1)
         feat_28_base = self.proj_28(raw_in)
-        her_attn = self.her_spatial_gate(torch.cat([her_map, high_to_low], dim=1))
-        feat_28 = F.silu(feat_28_base * (1.0 + her_attn))
+        if self.disable_her:
+            feat_28 = F.silu(feat_28_base)
+        else:
+            her_attn = self.her_spatial_gate(torch.cat([her_map, high_to_low], dim=1))
+            feat_28 = F.silu(feat_28_base * (1.0 + her_attn))
         feat_14 = self.down_14(feat_28)
         return feat_28, feat_14, her_stats
 
@@ -310,7 +274,6 @@ if __name__ == "__main__":
 
     x = torch.rand(2, 3, 224, 224, device=dev)
 
-    # 1. Ortonormal 8x8 DCT / IDCT geri-çatım (reconstruction) doğrulaması
     dct_op = BlockDCT8x8().to(dev)
     dct_blocks = dct_op(x)
     x_rec = dct_op.inverse(dct_blocks)
@@ -318,14 +281,12 @@ if __name__ == "__main__":
     print(f"[OK] 8x8 DCT blok boyutu       : {tuple(dct_blocks.shape)} | IDCT maks. hata={rec_err:.2e}")
     assert rec_err < 1e-5, f"DCT geri-çatım hatası çok yüksek: {rec_err}"
 
-    # 2. Parametrik bant sınırları doğrulaması
     low_m, mid_m, high_m = build_dct_band_masks(low_max=3, mid_max=8, include_dc=False, device=dev)
     print(
         f"[OK] Bant katsayı sayıları     : DC=1, Low={int(low_m.sum())}, "
         f"Mid={int(mid_m.sum())}, High={int(high_m.sum())} (Toplam={1 + int((low_m + mid_m + high_m).sum())})"
     )
 
-    # 3. HER ve LearnableFreqGate ileri + geri yayılım testi
     lfg = LearnableFreqGate(in_channels=3, out_channels_28=96, out_channels_14=160, low_max=3, mid_max=8).to(dev)
     feat_28, feat_14, stats = lfg(rgb=x)
     loss = feat_28.mean() + feat_14.mean()
@@ -340,7 +301,6 @@ if __name__ == "__main__":
         f"grad_ok={lfg.freq_gate_logits.grad is not None}"
     )
 
-    # 4. Sıfır girdi sonluluk testi (log1p farkı taşma/NaN üretmemeli)
     z_28, z_14, z_stats = lfg(rgb=torch.zeros(2, 3, 224, 224, device=dev))
     assert torch.isfinite(z_28).all() and torch.isfinite(z_14).all(), "HATA: Sıfır girdide LFG NaN/Inf üretti!"
     assert torch.isfinite(z_stats["her_map"]).all() and torch.isfinite(z_stats["her_global"]).all()

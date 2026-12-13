@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 520" width="880" height="520" font-family="Arial, Helvetica, 'Segoe UI', sans-serif">
+  <rect x="0" y="0" width="880" height="520" fill="#FFFFFF" rx="8"/>
+  <rect x="1" y="1" width="878" height="518" fill="none" stroke="#E2E8F0" stroke-width="1.5" rx="8"/>
+  <text x="440.0" y="30" text-anchor="middle" font-size="17" font-weight="700" fill="#0F172A">Hesaplama Karmaşıklığı vs. Başarım Saçılım Grafiği (AUC vs. FLOPs)</text>
+  <text x="440.0" y="50" text-anchor="middle" font-size="11.5" fill="#475569">Çapraz-Küme Ortalama AUC (%) Karşısında İşlem Maliyeti (Log Ölçek) ve Parametre Boyutu (M)</text>
+  <rect x="90" y="74" width="740" height="365" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <rect x="90" y="74" width="301.3" height="146.0" fill="#ECFDF5" stroke="#10B981" stroke-width="1.2" stroke-dasharray="5,3"/>
+  <text x="102" y="94" font-size="11" font-weight="700" fill="#10B981">Yüksek Verimlilik / Pareto Sınırı</text>
+  <line x1="115.6" y1="74" x2="115.6" y2="439" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="4,3"/>
+  <line x1="115.6" y1="439" x2="115.6" y2="444" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="115.6" y="459" text-anchor="middle" font-size="11" fill="#475569">0.5</text>
+  <line x1="195.3" y1="74" x2="195.3" y2="439" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="4,3"/>
+  <line x1="195.3" y1="439" x2="195.3" y2="444" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="195.3" y="459" text-anchor="middle" font-size="11" fill="#475569">1</text>
+  <line x1="380.3" y1="74" x2="380.3" y2="439" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="4,3"/>
+  <line x1="380.3" y1="439" x2="380.3" y2="444" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="380.3" y="459" text-anchor="middle" font-size="11" fill="#475569">5</text>
+  <line x1="460.0" y1="74" x2="460.0" y2="439" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="4,3"/>
+  <line x1="460.0" y1="439" x2="460.0" y2="444" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="460.0" y="459" text-anchor="middle" font-size="11" fill="#475569">10</text>
+  <line x1="645.0" y1="74" x2="645.0" y2="439" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="4,3"/>
+  <line x1="645.0" y1="439" x2="645.0" y2="444" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="645.0" y="459" text-anchor="middle" font-size="11" fill="#475569">50</text>
+  <line x1="724.7" y1="74" x2="724.7" y2="439" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="4,3"/>
+  <line x1="724.7" y1="439" x2="724.7" y2="444" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="724.7" y="459" text-anchor="middle" font-size="11" fill="#475569">100</text>
+  <line x1="804.4" y1="74" x2="804.4" y2="439" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="4,3"/>
+  <line x1="804.4" y1="439" x2="804.4" y2="444" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="804.4" y="459" text-anchor="middle" font-size="11" fill="#475569">200</text>
+  <line x1="90" y1="439.0" x2="830" y2="439.0" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="4,3"/>
+  <line x1="85" y1="439.0" x2="90" y2="439.0" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="80" y="443.0" text-anchor="end" font-size="11" fill="#475569">65%</text>
+  <line x1="90" y1="378.2" x2="830" y2="378.2" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="4,3"/>
+  <line x1="85" y1="378.2" x2="90" y2="378.2" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="80" y="382.2" text-anchor="end" font-size="11" fill="#475569">70%</text>
+  <line x1="90" y1="317.3" x2="830" y2="317.3" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="4,3"/>
+  <line x1="85" y1="317.3" x2="90" y2="317.3" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="80" y="321.3" text-anchor="end" font-size="11" fill="#475569">75%</text>
+  <line x1="90" y1="256.5" x2="830" y2="256.5" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="4,3"/>
+  <line x1="85" y1="256.5" x2="90" y2="256.5" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="80" y="260.5" text-anchor="end" font-size="11" fill="#475569">80%</text>
+  <line x1="90" y1="195.7" x2="830" y2="195.7" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="4,3"/>
+  <line x1="85" y1="195.7" x2="90" y2="195.7" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="80" y="199.7" text-anchor="end" font-size="11" fill="#475569">85%</text>
+  <line x1="90" y1="134.8" x2="830" y2="134.8" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="4,3"/>
+  <line x1="85" y1="134.8" x2="90" y2="134.8" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="80" y="138.8" text-anchor="end" font-size="11" fill="#475569">90%</text>
+  <line x1="90" y1="74.0" x2="830" y2="74.0" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="4,3"/>
+  <line x1="85" y1="74.0" x2="90" y2="74.0" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="80" y="78.0" text-anchor="end" font-size="11" fill="#475569">95%</text>
+  <text x="460.0" y="483" text-anchor="middle" font-size="12.5" font-weight="600" fill="#0F172A">Hesaplama Maliyeti — FLOPs (G, Logaritmik Ölçek)</text>
+  <text x="26" y="256.5" text-anchor="middle" font-size="12.5" font-weight="600" fill="#0F172A" transform="rotate(-90 26 256.5)">Ortalama Çapraz-Küme AUC (%)</text>
+  <line x1="173.9" y1="285.7" x2="221.0" y2="112.9" stroke="#10B981" stroke-width="1.5" stroke-dasharray="4,3"/>
+  <circle cx="221.0" cy="112.9" r="15" fill="#D55E00" fill-opacity="0.16" stroke="#D55E00" stroke-width="1.4" stroke-dasharray="3,2"/>
+  <polygon points="221.0,102.4 223.6,109.3 231.0,109.7 225.3,114.3 227.1,121.4 221.0,117.4 214.8,121.4 216.7,114.3 211.0,109.7 218.3,109.3" fill="#D55E00" stroke="#FFFFFF" stroke-width="1.2"/>
+  <text x="237.0" y="106.9" text-anchor="start" font-size="11" font-weight="700" fill="#0F172A">Hafif Önerilen Model</text>
+  <text x="237.0" y="119.9" text-anchor="start" font-size="9.5" fill="#475569">(1.25G, 4.5M)</text>
+  <circle cx="280.6" cy="190.8" r="5.8" fill="#0072B2" fill-opacity="0.72" stroke="#0F172A" stroke-width="1"/>
+  <text x="294.6" y="204.8" text-anchor="start" font-size="11" font-weight="700" fill="#0F172A">FreqNet</text>
+  <text x="294.6" y="217.8" text-anchor="start" font-size="9.5" fill="#475569">(2.1G, 1.9M)</text>
+  <circle cx="173.9" cy="285.7" r="6.8" fill="#009E73" fill-opacity="0.72" stroke="#0F172A" stroke-width="1"/>
+  <text x="187.9" y="289.7" text-anchor="start" font-size="11" font-weight="700" fill="#0F172A">EfficientNet-B0</text>
+  <text x="187.9" y="302.7" text-anchor="start" font-size="9.5" fill="#475569">(0.83G, 4M)</text>
+  <circle cx="439.3" cy="258.9" r="11.0" fill="#E69F00" fill-opacity="0.72" stroke="#0F172A" stroke-width="1"/>
+  <text x="455.3" y="274.9" text-anchor="start" font-size="11" font-weight="700" fill="#0F172A">Xception</text>
+  <text x="455.3" y="287.9" text-anchor="start" font-size="9.5" fill="#475569">(8.35G, 20.8M)</text>
+  <circle cx="502.7" cy="221.2" r="11.8" fill="#56B4E9" fill-opacity="0.72" stroke="#0F172A" stroke-width="1"/>
+  <text x="518.7" y="213.2" text-anchor="start" font-size="11" font-weight="700" fill="#0F172A">Face X-ray</text>
+  <text x="518.7" y="226.2" text-anchor="start" font-size="9.5" fill="#475569">(14.5G, 25M)</text>
+  <circle cx="604.7" cy="151.9" r="18.8" fill="#0072B2" fill-opacity="0.72" stroke="#0F172A" stroke-width="1"/>
+  <text x="586.7" y="129.9" text-anchor="end" font-size="11" font-weight="700" fill="#0F172A">CLIP-ViT (B/16)</text>
+  <text x="586.7" y="142.9" text-anchor="end" font-size="9.5" fill="#475569">(35.2G, 86M)</text>
+  <circle cx="713.8" cy="201.8" r="17.3" fill="#CC79A7" fill-opacity="0.72" stroke="#0F172A" stroke-width="1"/>
+  <text x="693.8" y="223.8" text-anchor="end" font-size="11" font-weight="700" fill="#0F172A">CAT-Net</text>
+  <text x="693.8" y="236.8" text-anchor="end" font-size="9.5" fill="#475569">(91G, 70.3M)</text>
+  <circle cx="781.1" cy="183.5" r="23.5" fill="#64748B" fill-opacity="0.72" stroke="#0F172A" stroke-width="1"/>
+  <text x="755.1" y="159.5" text-anchor="end" font-size="11" font-weight="700" fill="#0F172A">MVSS-Net</text>
+  <text x="755.1" y="172.5" text-anchor="end" font-size="9.5" fill="#475569">(163.4G, 146.8M)</text>
+  <rect x="580" y="345" width="235" height="80" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1" rx="5"/>
+  <text x="592" y="363" font-size="10.5" font-weight="700" fill="#0F172A">Balon Boyutu = Parametre (M)</text>
+  <circle cx="618" cy="395" r="5.8" fill="#64748B" fill-opacity="0.35" stroke="#0F172A" stroke-width="1"/>
+  <text x="618" y="418" text-anchor="middle" font-size="9.5" fill="#475569">2M</text>
+  <circle cx="693" cy="395" r="11.8" fill="#64748B" fill-opacity="0.35" stroke="#0F172A" stroke-width="1"/>
+  <text x="693" y="418" text-anchor="middle" font-size="9.5" fill="#475569">25M</text>
+  <circle cx="768" cy="395" r="20.0" fill="#64748B" fill-opacity="0.35" stroke="#0F172A" stroke-width="1"/>
+  <text x="768" y="418" text-anchor="middle" font-size="9.5" fill="#475569">100M</text>
+</svg>

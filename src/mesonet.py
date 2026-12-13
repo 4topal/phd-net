@@ -1,19 +1,3 @@
-"""Meso-4 (Afchar et al., 2018) PyTorch Uygulaması ve Benchmark Modülü.
-
-Kaynak:
-    D. Afchar, V. Nozick, J. Yamagishi, I. Echizen (2018),
-    "MesoNet: a Compact Facial Video Forgery Detection Network",
-    IEEE International Workshop on Information Forensics and Security (WIFS), s. 1-7.
-
-Notlar:
-    - Orijinal makale 256x256 girdi kullanır (`flat_dim = 16 * 8 * 8 = 1024`, 27,977 parametre).
-    - PHD-Net ön işleme hattıyla (224x224 kırpılmış yüzler) birebir adil karşılaştırma için
-      varsayılan `image_size=224` (`flat_dim = 16 * 7 * 7 = 784`, 24,137 parametre) desteklenir;
-      `image_size=256` da parametrik olarak seçilebilir.
-    - Model mimarisi baseline kıyaslama ve çıkarım performansı (gecikme / bellek) analizi için eklenmiştir;
-      ağırlık eğitimi sonrasında sınıflandırma performansı ölçülür.
-"""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -32,7 +16,6 @@ from phasefreq_net import (
 
 
 class Meso4(nn.Module):
-    """Afchar et al. (2018) Meso-4 mesoskopik CNN mimarisi."""
 
     def __init__(self, image_size: int = 224, num_classes: int = 1, dropout: float = 0.5) -> None:
         super().__init__()
@@ -90,7 +73,6 @@ def run_meso4_benchmark(
     runs: int = 250,
     json_path: Path = DEFAULT_BENCHMARK_PATH,
 ) -> Dict[str, Any]:
-    """Meso-4 için PHD-Net ile aynı GPU benchmark protokolünü çalıştırır ve JSON'a kaydeder."""
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     dtype = torch.float32
     input_shape = (1, 3, image_size, image_size)
@@ -124,7 +106,6 @@ if __name__ == "__main__":
     print("=== mesonet.py (Meso-4 Baseline) Model Doğrulama ve Benchmark ===")
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    # 1. İleri / geri yayılım doğrulaması
     m_test = Meso4(image_size=224).to(dev)
     x_test = torch.rand(4, 3, 224, 224, device=dev)
     y_test = torch.tensor([[0.0], [1.0], [0.0], [1.0]], device=dev)
@@ -136,7 +117,6 @@ if __name__ == "__main__":
     if dev.type == "cuda":
         torch.cuda.empty_cache()
 
-    # 2. GPU Benchmark
     rep = run_meso4_benchmark(image_size=224, warmup=50, runs=250, json_path=DEFAULT_BENCHMARK_PATH)
     m = rep["model_forward_only"]
     p = rep["parameters"]

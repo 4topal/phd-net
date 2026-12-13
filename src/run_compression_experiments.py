@@ -1,20 +1,3 @@
-"""Harmonik Enerji Oranı (HER) Sıkıştırma Dayanıklılığı ve Çok Kanallı Görsel Doğrulama Deneyleri.
-
-Deneyler:
-- HER Sıkıştırma Dayanıklılığı (`outputs/logs/her_compression_analysis.json` + `outputs/figures/her_crf_analysis.png`):
-  FF++ C23 `original/` (5 video), `Deepfakes/` (5 eşleşen video) ve `Face2Face/` (5 eşleşen video)
-  üzerinde `libx264` CRF {0, 18, 23, 32, 40} yeniden kodlamasıyla aynı kare ve sabit yüz kutularında
-  HER (`sum|mid| / (sum|low| + eps)`) değişimini, video başına değişim katsayısını (`CV = std/mean`)
-  ve gerçek/sahte ayrışmasını ölçer.
-  Metodolojik Not: Bu test mevcut C23 kaynaklarının `libx264` ile yeniden kodlanmasına dayalı bir CRF
-  yaklaşımıdır; sıkıştırılmamış ham kaynaktan üretilmiş resmi FF++ C0 / C40 değildir.
-
-- Çok Kanallı Görsel Doğrulama Paneli (`outputs/figures/qpc_her_panel.png` + `outputs/logs/visual_panel_metadata.json`):
-  Deterministik kare seçimiyle (alfabetik 1. Celeb-real videosu `id0_0000.mp4` kare #0 ve aynı kaynak
-  sahnenin 1. sentetik karşılığı `id0_id16_0000.mp4` kare #0)
-  RGB | QPC haritası | 8x8 DCT bant enerjisi | CRF'ye göre HER grafiği panelini üretir.
-"""
-
 from __future__ import annotations
 
 import json
@@ -47,7 +30,6 @@ CORE_CRFS = [0, 23, 40]
 
 
 def read_specific_frames(video_path: Path, frame_indices: List[int]) -> Dict[int, np.ndarray]:
-    """Videodan belirtilen kare indekslerini BGR olarak okur."""
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
         raise RuntimeError(f"Video açılamadı: {video_path}")
@@ -67,7 +49,6 @@ def read_specific_frames(video_path: Path, frame_indices: List[int]) -> Dict[int
 
 
 def bgr_crops_to_rgb_tensor(crops_bgr: List[np.ndarray], device: torch.device) -> torch.Tensor:
-    """224x224 BGR yüz listesini `(N, 3, 224, 224)` `[0, 1]` RGB tensörüne çevirir."""
     tensors = []
     for bgr in crops_bgr:
         rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
@@ -76,7 +57,6 @@ def bgr_crops_to_rgb_tensor(crops_bgr: List[np.ndarray], device: torch.device) -
 
 
 def compute_cv_percent(values: List[float]) -> float:
-    """Değişim katsayısı `CV (%) = (std / mean) * 100` (CRF seviyeleri arası std/mean)."""
     arr = np.asarray(values, dtype=np.float64)
     mean = float(np.mean(arr))
     if abs(mean) < 1e-12:
@@ -86,7 +66,6 @@ def compute_cv_percent(values: List[float]) -> float:
 
 
 def cohens_d(group_a: List[float], group_b: List[float]) -> float:
-    """İki grup arasındaki Cohen's d etki büyüklüğü `(mean_b - mean_a) / s_pooled`."""
     a = np.asarray(group_a, dtype=np.float64)
     b = np.asarray(group_b, dtype=np.float64)
     if len(a) < 2 or len(b) < 2:
@@ -108,7 +87,6 @@ def analyze_video_across_crfs(
     device: torch.device,
     sample_indices: List[int],
 ) -> Dict[str, Any]:
-    """Kaynak videoda yüz kutularını sabitleyip tüm CRF seviyelerinde aynı karelerin HER değerini ölçer."""
     src_frames = read_specific_frames(source_video, sample_indices)
     valid_bboxes: Dict[int, Tuple[float, float, float, float]] = {}
     src_crops: List[np.ndarray] = []
@@ -194,7 +172,6 @@ def run_her_compression_experiment(
     her_calc: HarmonicEnergyRatio,
     device: torch.device,
 ) -> Dict[str, Any]:
-    """FF++ CRF yeniden kodlama deneyini yürütür ve sonuçları JSON + grafik olarak kaydeder."""
     ff_base = DATASETS_ROOT / "ffc32" / "FaceForensics++_C23"
     sample_indices = [0, 15, 30, 45, 60, 75, 90, 105]
 
@@ -243,7 +220,6 @@ def run_her_compression_experiment(
             )
         )
 
-    # Grup özetleri ve Real/Fake ayrışma analizi
     group_summaries: Dict[str, Any] = {}
     for gname, vids in groups.items():
         cvs_core = [v["variation_summary"]["her_cv_percent_crf_0_23_40"] for v in vids]
@@ -293,7 +269,6 @@ def run_her_compression_experiment(
             "cohens_d_real_vs_face2face": round(cohens_d(real_v, f2f_v), 4),
         }
 
-    # Grafik üretimi
     fig, axes = plt.subplots(1, 2, figsize=(13, 5), dpi=160)
     styles = {
         "original": ("#1b9e77", "o-", "FF++ Original (Gerçek, n=5)"),
@@ -318,7 +293,6 @@ def run_her_compression_experiment(
     axes[0].grid(True, linestyle=":", alpha=0.6)
     axes[0].legend(fontsize=9)
 
-    # Sağ grafik: Değişim Katsayısı (CV%) karşılaştırması — HER vs Ham Mid vs Ham High vs HFER
     metrics_labels = ["HER\n(Mid/Low)", "Ham Mid\nEnerji", "Ham High\nEnerji", "HFER\n(High/Low)"]
     x_pos = np.arange(len(metrics_labels))
     width = 0.25
@@ -396,7 +370,6 @@ def run_visual_panel_experiment(
     her_calc: HarmonicEnergyRatio,
     device: torch.device,
 ) -> Dict[str, Any]:
-    """QPC ve HER görsel doğrulama panelini (`outputs/figures/qpc_her_panel.png`) üretir ve meta verisini kaydeder."""
     celeb_base = DATASETS_ROOT / "celebdf"
     real_vid = celeb_base / "Celeb-real" / "id0_0000.mp4"
     fake_vid = celeb_base / "Celeb-synthesis" / "id0_id16_0000.mp4"
@@ -451,7 +424,6 @@ def run_visual_panel_experiment(
     ]
 
     def _draw_band_boundaries(ax: Any) -> None:
-        """8x8 matris üzerinde u+v=3.5 (Low/Mid) ve u+v=8.5 (Mid/High) merdiven sınırlarını çizer."""
         ax.plot([-0.5, 0.5, 0.5], [0.5, 0.5, -0.5], color="#00ffff", linewidth=1.8, linestyle="-")
         xs_lm, ys_lm = [], []
         for u in range(0, 5):

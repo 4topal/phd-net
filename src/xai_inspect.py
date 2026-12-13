@@ -1,20 +1,3 @@
-"""PHD-Net Phase 1 XAI Inspection & Causal Attribution Diagnostic Suite.
-
-Inspects what a trained PHD-Net checkpoint looks at when making real/fake decisions
-across FF++ (c23/c40), unseen manipulations (FaceShifter, DeepFakeDetection, actors),
-and cross-dataset Celeb-DF v2.
-
-Diagnostics implemented:
-  1. LayerCAM on `fused_14` (captured at `model.global_pool` input)
-  2. PHDA Spatial vs Harmonic Jacobian Energy Ratio & split LayerCAMs (`dfsc_14.fuse[0]`)
-  3. Central-face vs outer-border energy ratio, inside-GT-mask energy ratio, Pointing Game
-  4. Spatial Pearson correlation between LayerCAM and predicted localization mask
-  5. DCT 3-band causal attribution (delta_low, delta_mid, delta_high)
-  6. Gaussian-blur (sigma=11) Deletion & Insertion AUC
-  7. Adebayo parameter-randomization sanity check
-  8. Publication-style 6-column diagnostic panels saved under `<out_dir>/panels/`
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -38,7 +21,6 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-# Ensure src/ is importable regardless of working directory
 SRC_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = SRC_DIR.parent
 if str(SRC_DIR) not in sys.path:
@@ -54,10 +36,6 @@ logging.basicConfig(
 )
 logger = logging.getLogger("phdnet.xai_inspect")
 
-
-# ==============================================================================
-# Helpers: Numerics, Correlation, AUC, Randomization
-# ==============================================================================
 
 def _trapezoid(y: np.ndarray, x: np.ndarray) -> float:
     trapz_fn = getattr(np, "trapezoid", None) or getattr(np, "trapz")
@@ -82,7 +60,6 @@ def _spearman_corr(a: np.ndarray, b: np.ndarray) -> float:
         val = float(res.statistic if hasattr(res, "statistic") else res[0])
         return 0.0 if np.isnan(val) else val
     except Exception:
-        # Pure-numpy rank correlation fallback
         a_f = a.reshape(-1).astype(np.float64)
         b_f = b.reshape(-1).astype(np.float64)
         ra = np.argsort(np.argsort(a_f)).astype(np.float64)
@@ -111,7 +88,6 @@ def _std_or_none(vals: List[float]) -> Optional[float]:
 
 
 def _reinit_module(module: nn.Module) -> None:
-    """Re-initializes parameters of a module for Adebayo sanity check."""
     for m in module.modules():
         if hasattr(m, "reset_parameters") and callable(m.reset_parameters):
             m.reset_parameters()
@@ -122,10 +98,6 @@ def _reinit_module(module: nn.Module) -> None:
                 else:
                     nn.init.zeros_(p)
 
-
-# ==============================================================================
-# Model Loading
-# ==============================================================================
 
 def load_phdnet_checkpoint(
     checkpoint_path: Path,
@@ -139,18 +111,29 @@ def load_phdnet_checkpoint(
     if isinstance(ckpt, dict):
         state_dict = ckpt.get("model_state_dict", ckpt)
         ckpt_args = ckpt.get("args", {}) if isinstance(ckpt.get("args", {}), dict) else {}
+        ablation_mode = str(ckpt.get("ablation_mode") or ckpt_args.get("ablation", "full"))
         drop_path_rate = float(ckpt_args.get("drop_path_rate", 0.1))
         dropout = float(ckpt_args.get("dropout", 0.2))
+        freq_drop_prob = float(ckpt_args.get("freq_drop_prob", 0.20))
+        disable_her = bool(ckpt_args.get("disable_her", False))
+        disable_edge_guide = bool(ckpt_args.get("disable_edge_guide", False))
     else:
         state_dict = ckpt
+        ablation_mode = "full"
         drop_path_rate = 0.1
         dropout = 0.2
+        freq_drop_prob = 0.20
+        disable_her = False
+        disable_edge_guide = False
 
     model = PHDNet(
-        ablation_mode="full",
+        ablation_mode=ablation_mode,
         use_pretrained_backbone=False,
         drop_path_rate=drop_path_rate,
         dropout=dropout,
+        freq_drop_prob=freq_drop_prob,
+        disable_her=disable_her,
+        disable_edge_guide=disable_edge_guide,
     ).to(device)
 
     incompatible = model.load_state_dict(state_dict, strict=False)
@@ -174,16 +157,11 @@ def load_phdnet_checkpoint(
     return model
 
 
-# ==============================================================================
-# Stratified Test Sample Selection
-# ==============================================================================
-
 def _sample_distinct_videos(
     samples: List[Dict[str, Any]],
     limit: int,
     rng: random.Random,
 ) -> List[Dict[str, Any]]:
-    """Selects up to `limit` samples prioritizing distinct `video_id`s."""
     if not samples or limit <= 0:
         return []
 
@@ -218,7 +196,6 @@ def build_stratified_groups(
     samples_per_group: int,
     seed: int,
 ) -> Dict[str, DeepfakeFaceDataset]:
-    """Builds the 8 stratified test groups deterministically."""
     rng = random.Random(seed)
     data_root = PROJECT_ROOT / "data" / "processed_faces"
     ffpp_manifest = data_root / "manifest_ffpp.json"
@@ -263,7 +240,6 @@ def build_stratified_groups(
         )
         logger.info("Group %-20s: %d available -> %d selected", g_name, len(filtered), len(chosen))
 
-    # Celeb-DF v2 test list
     test_entries = parse_celebdf_test_list()
     test_vid_ids = {str(e.get("video_id", "")) for e in test_entries}
 
@@ -300,20 +276,11 @@ def build_stratified_groups(
     return datasets
 
 
-# ==============================================================================
-# Core XAI Diagnostics (Single Sample)
-# ==============================================================================
-
 def compute_layercam_and_phda(
     model: PHDNet,
     rgb: torch.Tensor,
     compute_mask: bool = True,
 ) -> Dict[str, Any]:
-    """Runs forward + backward on `outputs['logits'].sum()` to extract:
-    - LayerCAM on `fused_14` (captured at `model.global_pool` input)
-    - PHDA Spatial vs Harmonic Jacobian energy & split LayerCAMs (`dfsc_14`)
-    - Predicted prob, mask_logits, qpc_map, her_global
-    """
     captured: Dict[str, torch.Tensor] = {}
     has_legacy_fuse = hasattr(model.dfsc_14, "fuse")
 
@@ -356,7 +323,6 @@ def compute_layercam_and_phda(
         prob = float(torch.sigmoid(logits).item())
         her_global = out["her_global"].detach().cpu().numpy().reshape(-1)
 
-        # 1. LayerCAM on fused_14
         feat_14 = captured["fused_14"]
         grad_14 = feat_14.grad
         cam_14_raw = F.relu((F.relu(grad_14) * feat_14.detach()).sum(dim=1, keepdim=True))
@@ -365,7 +331,6 @@ def compute_layercam_and_phda(
         )[0, 0].detach().cpu().numpy()
         cam_224_norm = _minmax_norm(cam_224_raw)
 
-        # 2. PHDA Spatial vs Harmonic Jacobian Energy Ratio
         if has_legacy_fuse:
             dfsc_act = captured["dfsc_cat"].detach()
             dfsc_grad = captured["dfsc_cat"].grad
@@ -397,7 +362,7 @@ def compute_layercam_and_phda(
         if out.get("mask_logits") is not None:
             pred_mask_prob = torch.sigmoid(out["mask_logits"])[0, 0].detach().cpu().numpy()
 
-        qpc_np = qpc_map[0].detach().cpu().numpy()  # (3, 224, 224)
+        qpc_np = qpc_map[0].detach().cpu().numpy()
 
         return {
             "prob": prob,
@@ -427,7 +392,15 @@ def compute_dct_band_causality(
     dct_blocks: torch.Tensor,
     p_orig: float,
 ) -> Dict[str, float]:
-    """Zeros out low, mid, and high DCT bands one at a time and measures probability drop."""
+    if model.freq_branch is None:
+        return {
+            "delta_low": 0.0,
+            "abs_delta_low": 0.0,
+            "delta_mid": 0.0,
+            "abs_delta_mid": 0.0,
+            "delta_high": 0.0,
+            "abs_delta_high": 0.0,
+        }
     her_calc = model.freq_branch.her_calc
     bands = {
         "low": her_calc.low_mask,
@@ -454,7 +427,6 @@ def compute_deletion_insertion_auc(
     rgb: torch.Tensor,
     cam_224_norm: np.ndarray,
 ) -> Tuple[float, float]:
-    """Computes neutral mean-pixel Deletion and Insertion AUC over 11 steps (0%..100%)."""
     rgb_baseline = rgb.mean(dim=(2, 3), keepdim=True).expand_as(rgb)
 
     order = torch.from_numpy(np.argsort(-cam_224_norm.reshape(-1))).to(rgb.device)
@@ -497,7 +469,6 @@ def compute_adebayo_sanity_check(
     device: torch.device,
     max_samples: int = 16,
 ) -> Dict[str, Any]:
-    """Parameter randomization check on classifier, shared_neck, and dfsc_14."""
     n = min(max_samples, len(dataset), len(orig_cams))
     if n == 0:
         return {"n_samples": 0, "mean_pearson": None, "mean_spearman": None}
@@ -529,10 +500,6 @@ def compute_adebayo_sanity_check(
     }
 
 
-# ==============================================================================
-# Visualization Panels
-# ==============================================================================
-
 def _render_panel(
     rows: List[Dict[str, Any]],
     title: str,
@@ -558,17 +525,16 @@ def _render_panel(
     ]
 
     for r_idx, row in enumerate(rows):
-        rgb = row["rgb_np"]  # (224, 224, 3) float [0, 1]
-        gt_mask = row["gt_mask"]  # (224, 224) or None
+        rgb = row["rgb_np"]
+        gt_mask = row["gt_mask"]
         has_mask = row["has_mask"]
-        pred_mask = row["pred_mask"]  # (224, 224)
-        cam = row["cam_norm"]  # (224, 224)
-        a_spat = row["a_spat"]  # (224, 224)
-        a_freq = row["a_freq"]  # (224, 224)
-        qpc_dphi = row["qpc_dphi"]  # (224, 224)
+        pred_mask = row["pred_mask"]
+        cam = row["cam_norm"]
+        a_spat = row["a_spat"]
+        a_freq = row["a_freq"]
+        qpc_dphi = row["qpc_dphi"]
         her_mean = float(np.mean(row["her_global"]))
 
-        # Col 0: RGB
         ax = axes[r_idx, 0]
         ax.imshow(rgb)
         gt_str = "Fake" if row["label"] == 1 else "Real"
@@ -578,7 +544,6 @@ def _render_panel(
             fontweight="bold",
         )
 
-        # Col 1: GT Mask
         ax = axes[r_idx, 1]
         if has_mask and gt_mask is not None:
             ax.imshow(gt_mask, cmap="gray", vmin=0.0, vmax=1.0)
@@ -591,21 +556,18 @@ def _render_panel(
             )
             ax.set_title("GT Mask (N/A)", fontsize=8.5)
 
-        # Col 2: Pred Mask Overlay
         ax = axes[r_idx, 2]
         ax.imshow(rgb)
         im_pm = ax.imshow(pred_mask, cmap="inferno", alpha=0.55, vmin=0.0, vmax=1.0)
         ax.set_title(f"Pred Mask (mean={pred_mask.mean():.2f})", fontsize=8.5)
         fig.colorbar(im_pm, ax=ax, fraction=0.046, pad=0.03)
 
-        # Col 3: LayerCAM
         ax = axes[r_idx, 3]
         ax.imshow(rgb)
         im_cam = ax.imshow(cam, cmap="turbo", alpha=0.55, vmin=0.0, vmax=1.0)
         ax.set_title(f"LayerCAM (border={row['border_frac']:.2f})", fontsize=8.5)
         fig.colorbar(im_cam, ax=ax, fraction=0.046, pad=0.03)
 
-        # Col 4: PHDA Spatial (Red) vs Freq (Cyan/Blue) composite over grayscale
         ax = axes[r_idx, 4]
         gray = np.dot(rgb[..., :3], [0.299, 0.587, 0.114])[..., None]
         comp = np.clip(0.35 * gray, 0.0, 1.0).repeat(3, axis=-1)
@@ -618,7 +580,6 @@ def _render_panel(
             fontsize=8.5,
         )
 
-        # Col 5: QPC delta_phi_chrom + HER
         ax = axes[r_idx, 5]
         qpc_norm = _minmax_norm(qpc_dphi)
         im_qpc = ax.imshow(qpc_norm, cmap="inferno", vmin=0.0, vmax=1.0)
@@ -640,10 +601,6 @@ def _render_panel(
     logger.info("Saved panel: %s", out_path)
 
 
-# ==============================================================================
-# Main Pipeline
-# ==============================================================================
-
 def run_xai_inspection(args: argparse.Namespace) -> Dict[str, Any]:
     device = torch.device(args.device if args.device else ("cuda" if torch.cuda.is_available() else "cpu"))
     logger.info("Using device: %s", device)
@@ -660,7 +617,6 @@ def run_xai_inspection(args: argparse.Namespace) -> Dict[str, Any]:
     model = load_phdnet_checkpoint(Path(args.checkpoint), device)
     datasets = build_stratified_groups(args.samples_per_group, args.seed)
 
-    # Central face box [int(0.18*224):int(0.86*224), int(0.22*224):int(0.78*224)]
     y0, y1 = int(0.18 * 224), int(0.86 * 224)
     x0, x1 = int(0.22 * 224), int(0.78 * 224)
 
@@ -695,7 +651,7 @@ def run_xai_inspection(args: argparse.Namespace) -> Dict[str, Any]:
             rgb = item["rgb"].unsqueeze(0).to(device)
             label = int(item["label"])
             has_mask = bool(item["has_mask"])
-            gt_mask_np = item["mask"][0].numpy()  # (224, 224)
+            gt_mask_np = item["mask"][0].numpy()
 
             diag = compute_layercam_and_phda(model, rgb, compute_mask=True)
             prob = diag["prob"]
@@ -786,13 +742,11 @@ def run_xai_inspection(args: argparse.Namespace) -> Dict[str, Any]:
             "ins_auc": _mean_or_none(ins_aucs),
         }
 
-    # Adebayo Sanity Check on ffpp_df_f2f_c23
     logger.info("Running Adebayo parameter-randomization sanity check...")
     adebayo = compute_adebayo_sanity_check(
         model, datasets["ffpp_df_f2f_c23"], ffpp_c23_cams, device=device, max_samples=16
     )
 
-    # Render 3 publication-style diagnostic panels
     panel_meta: Dict[str, List[str]] = {}
     if getattr(args, "title_prefix", None):
         title_prefix = str(args.title_prefix)
@@ -809,7 +763,6 @@ def run_xai_inspection(args: argparse.Namespace) -> Dict[str, Any]:
         else:
             title_prefix = "PHD-Net XAI"
 
-    # Panel 1: 2 c23 + 2 c40
     p1_rows: List[Dict[str, Any]] = []
     for g in ("ffpp_df_f2f_c23", "ffpp_df_f2f_c40"):
         recs = sorted(sample_records[g], key=lambda r: r["prob"], reverse=True)
@@ -821,7 +774,6 @@ def run_xai_inspection(args: argparse.Namespace) -> Dict[str, Any]:
     _render_panel(p1_rows, f"{title_prefix}: FF++ Seen Manipulations (c23 vs c40)", panels_dir / "panel_ffpp_df_f2f.png")
     panel_meta["panel_ffpp_df_f2f"] = [r["tag"] for r in p1_rows]
 
-    # Panel 2: 1 high-prob FaceShifter, 1 low-prob/missed FaceShifter (<0.20), 1 DFD fake, 1 actors real (highest FP)
     p2_rows: List[Dict[str, Any]] = []
     fs_recs = sorted(sample_records["p2_faceshifter"], key=lambda r: r["prob"], reverse=True)
     if fs_recs:
@@ -852,7 +804,6 @@ def run_xai_inspection(args: argparse.Namespace) -> Dict[str, Any]:
     )
     panel_meta["panel_p2_faceshifter_dfd"] = [r["tag"] for r in p2_rows]
 
-    # Panel 3: 2 Celeb-DF fake, 2 Celeb-DF real
     p3_rows: List[Dict[str, Any]] = []
     cf_recs = sorted(sample_records["p3_celebdf_fake"], key=lambda r: r["prob"], reverse=True)
     if cf_recs:

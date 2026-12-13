@@ -1,20 +1,3 @@
-"""PHD-Net ve Meso-4 Eğitim Hattı (Training Pipeline).
-
-Özellikler:
-- Modeller: `PHDNet` (`--ablation full|no_qpc|no_lfg|no_dfsc|no_ccm|classical_freq`) ve `Meso4` baseline
-- Pretrained EdgeNeXt-XS (`edgenext_xs`) uzamsal omurga için diferansiyel öğrenme oranı (0.25x backbone, 1.0x diğerleri)
-- Karma Hassasiyet Eğitimi (AMP): CUDA üzerinde `bfloat16` (donanım destekliyorsa) veya `float16`
-- Optimizasyon: `AdamW`, doğrusal ısınma (2 epoch) + Kosinüs Azalma (`CosineAnnealingLR`)
-- Gradyan Kırpma (`max_norm=2.0`)
-- Kare ve Video Düzeyi Doğrulama Metrikleri: AUC-ROC, EER, AP, F1, Accuracy
-- Doğrulamada tam adli lokalizasyon maskesi denetimi ile train_loss ve val_loss ölçek eşitlemesi
-- Sıkıştırma ayrıştırmalı video kümeleme (`{video_id}_{comp}`)
-- Video-AUC skoruna dayalı erken durdurma (`--early_stop_patience`, varsayılan: 5 epoch)
-- Hızlı Duman Testi (`--smoke_test`): `SyntheticSmokeDataset` ile 2 epoch hızlı çalıştırma
-- En iyi model kontrol noktası (`best_<model>_<ablation>.pt`), en son model (`latest_<model>_<ablation>.pt`)
-  ve kesintiden devam etme (`--resume auto`) desteği
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -39,7 +22,6 @@ from torch.utils.data import DataLoader
 try:
     from sklearn.metrics import accuracy_score, average_precision_score, f1_score, roc_auc_score, roc_curve
 except ImportError:
-    # sklearn yoksa temel metrik fonksiyonları yedeklenir
     def roc_curve(y_true: np.ndarray, y_score: np.ndarray, pos_label: int = 1) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         thresholds = np.sort(np.unique(y_score))[::-1]
         tpr, fpr = [0.0], [0.0]
@@ -72,7 +54,6 @@ except ImportError:
     def accuracy_score(y_true: np.ndarray, y_pred: np.ndarray) -> float:
         return float(np.mean(y_true == y_pred))
 
-# Proje içi içe aktarmalar
 try:
     from dataset import (
         BalancedBatchSampler,
@@ -102,12 +83,7 @@ logging.basicConfig(
 logger = logging.getLogger("phdnet.train")
 
 
-# ==============================================================================
-# Metrik ve EER Hesaplama Yardımcıları
-# ==============================================================================
-
 def compute_eer(y_true: np.ndarray, y_scores: np.ndarray) -> float:
-    """Parçalı doğrusal ROC kesişim enterpolasyonu ile Eşit Hata Oranı (EER) hesaplar."""
     try:
         fpr, tpr, _ = roc_curve(y_true, y_scores, pos_label=1)
         fnr = 1.0 - tpr
@@ -132,7 +108,6 @@ def compute_eer(y_true: np.ndarray, y_scores: np.ndarray) -> float:
 
 
 def find_optimal_threshold(y_true: np.ndarray, y_probs: np.ndarray, method: str = "youden") -> float:
-    """ROC eğrisi üzerinden optimal sınıflandırma eşiğini hesaplar (Youden's J veya EER)."""
     y_true = np.asarray(y_true, dtype=int).reshape(-1)
     y_probs = np.asarray(y_probs, dtype=float).reshape(-1)
     if len(np.unique(y_true)) < 2:
@@ -157,11 +132,9 @@ def compute_classification_metrics(
     y_probs: np.ndarray,
     threshold: Optional[float] = None,
 ) -> Dict[str, float]:
-    """İkili sınıflandırma metriklerini (hem sabit 0.5 hem de optimal eşik ile) güvenli şekilde hesaplar."""
     y_true = np.asarray(y_true, dtype=int).reshape(-1)
     y_probs = np.asarray(y_probs, dtype=float).reshape(-1)
 
-    # Tek sınıf durumu kontrolü (ör. küçük test kümeleri)
     unique_classes = np.unique(y_true)
     if len(unique_classes) < 2:
         acc = float(accuracy_score(y_true, (y_probs >= 0.5).astype(int)))
@@ -188,13 +161,11 @@ def compute_classification_metrics(
 
     eer = compute_eer(y_true, y_probs)
 
-    # 1. Varsayılan (0.5) Eşik Değerleri
     fixed_thresh = 0.5 if threshold is None else threshold
     preds = (y_probs >= fixed_thresh).astype(int)
     f1 = float(f1_score(y_true, preds, zero_division=0))
     acc = float(accuracy_score(y_true, preds))
 
-    # 2. Optimal Eşik (Youden's J İstatistiği: max(TPR - FPR))
     opt_thresh = find_optimal_threshold(y_true, y_probs, method="youden")
     opt_preds = (y_probs >= opt_thresh).astype(int)
     opt_f1 = float(f1_score(y_true, opt_preds, zero_division=0))
@@ -218,7 +189,6 @@ def aggregate_video_metrics(
     y_probs: Sequence[float],
     threshold: Optional[float] = None,
 ) -> Dict[str, float]:
-    """Kare tahminlerini `video_id` (veya `video_id_comp`) bazında ortalayarak video düzeyi metrikleri hesaplar."""
     v_probs_dict: Dict[str, List[float]] = defaultdict(list)
     v_labels_dict: Dict[str, int] = {}
 
@@ -233,12 +203,7 @@ def aggregate_video_metrics(
     return compute_classification_metrics(v_true_labels, v_mean_probs, threshold=threshold)
 
 
-# ==============================================================================
-# Üstel Hareketli Ortalama (ModelEMA)
-# ==============================================================================
-
 class ModelEMA:
-    """Üstel Hareketli Ortalama (Exponential Moving Average — EMA) model ağırlık izleyicisi."""
 
     def __init__(self, model: nn.Module, decay: float = 0.999) -> None:
         self.ema: nn.Module = deepcopy(model).eval()
@@ -289,10 +254,6 @@ class ModelEMA:
             self.ema.load_state_dict(state_dict, strict=False)
 
 
-# ==============================================================================
-# Öğrenme Oranı Zamanlayıcısı (Warmup + Cosine Annealing)
-# ==============================================================================
-
 def build_lr_scheduler(
     optimizer: torch.optim.Optimizer,
     warmup_epochs: int,
@@ -301,7 +262,6 @@ def build_lr_scheduler(
     last_step: int = -1,
     eta_min_ratio: float = 1e-6 / 3e-4,
 ) -> torch.optim.lr_scheduler.LambdaLR:
-    """Adım bazlı doğrusal ısınma + kosinüs azalma öğrenme oranı zamanlayıcısı."""
     warmup_steps = max(1, warmup_epochs * steps_per_epoch)
     total_steps = max(warmup_steps + 1, total_epochs * steps_per_epoch)
     eta_min_ratio = max(0.0, min(1.0, float(eta_min_ratio)))
@@ -315,12 +275,7 @@ def build_lr_scheduler(
     return torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda, last_epoch=last_step)
 
 
-# ==============================================================================
-# Model Fabrikası
-# ==============================================================================
-
 def is_no_decay(param_name: str, param: torch.Tensor) -> bool:
-    """Weight decay uygulanmayacak parametreleri (norm, bias, gate, scale vb.) belirler."""
     lname = param_name.lower()
     return (
         param.ndim <= 1
@@ -345,14 +300,20 @@ def create_model_and_loss(
     ccm_real_margin: float = 0.65,
     lambda_rrr: float = 0.02,
     lambda_weak_mask: float = 0.02,
+    freq_drop_prob: float = 0.20,
+    disable_her: bool = False,
+    disable_edge_guide: bool = False,
+    loc_loss_mode: str = "composite",
 ) -> Tuple[nn.Module, nn.Module]:
-    """Model ve kayıp fonksiyonunu parametrelere göre örneklendirir."""
     if model_name.lower() == "phdnet":
         model = PHDNet(
             ablation_mode=ablation_mode,
             use_pretrained_backbone=use_pretrained_backbone,
             drop_path_rate=drop_path_rate,
             dropout=dropout,
+            freq_drop_prob=freq_drop_prob,
+            disable_her=disable_her,
+            disable_edge_guide=disable_edge_guide,
         ).to(device)
         actual_ccm = 0.0 if ablation_mode == "no_ccm" else lambda_ccm
         criterion = PHDNetMultiTaskLoss(
@@ -362,6 +323,7 @@ def create_model_and_loss(
             lambda_rrr=lambda_rrr,
             lambda_weak_mask=lambda_weak_mask,
             label_smoothing=label_smoothing,
+            loc_loss_mode=loc_loss_mode,
         ).to(device)
     elif model_name.lower() == "meso4":
         model = Meso4(image_size=224).to(device)
@@ -371,10 +333,6 @@ def create_model_and_loss(
 
     return model, criterion
 
-
-# ==============================================================================
-# Tek Epoch Eğitim Fonksiyonu
-# ==============================================================================
 
 def train_one_epoch(
     model: nn.Module,
@@ -390,7 +348,6 @@ def train_one_epoch(
     max_grad_norm: float = 2.0,
     ema: Optional[ModelEMA] = None,
 ) -> Dict[str, float]:
-    """Bir tam eğitim epoch'u çalıştırır."""
     model.train()
     running_loss = 0.0
     running_bce = 0.0
@@ -472,10 +429,6 @@ def train_one_epoch(
     }
 
 
-# ==============================================================================
-# Doğrulama Döngüsü Fonksiyonu
-# ==============================================================================
-
 @torch.no_grad()
 def evaluate_validation(
     eval_model: nn.Module,
@@ -486,15 +439,6 @@ def evaluate_validation(
     use_amp: bool,
     amp_dtype: torch.dtype,
 ) -> Tuple[Dict[str, float], Dict[str, float], Dict[str, float]]:
-    """Doğrulama kümesi üzerinde kare ve video düzeyinde metrikleri hesaplar.
-
-    Kayıp Ölçeği Eşitlemesi:
-      `eval_model(rgb, compute_mask=True)` ve `criterion(outputs, labels, mask_targets=mask, has_mask=has_mask)`
-      ile `val_loss` tam olarak `train_loss` ile aynı ölçek ve bileşenlerle hesaplanır.
-    Sıkıştırma Ayrıştırması:
-      `video_id` ile `compression` bilgisi birleştirilerek (`f"{vid}_{comp}"`) c23 ve c40
-      videolarının metriklerinin birbirine karışması önlenir.
-    """
     eval_model.eval()
     all_probs: List[float] = []
     all_labels: List[int] = []
@@ -607,10 +551,6 @@ def evaluate_validation(
     return frame_metrics, video_metrics, val_stats
 
 
-# ==============================================================================
-# Stage 2: Dondurulmuş Omurga ile LocalizationHead İnce Ayarı
-# ==============================================================================
-
 def run_stage2_loc_finetune(
     model: nn.Module,
     criterion: nn.Module,
@@ -625,7 +565,6 @@ def run_stage2_loc_finetune(
     ckpt_dir: Path,
     source_ckpt_path: Optional[Path] = None,
 ) -> Tuple[List[Dict[str, Any]], float, Optional[str]]:
-    """Stage 2: Backbone ve sınıflandırıcıyı dondurup yalnızca localization_head'i ince ayar yapar."""
     if source_ckpt_path is not None and source_ckpt_path.is_file():
         logger.info("Stage 2 için kontrol noktası yükleniyor: %s", source_ckpt_path)
         ckpt_data = torch.load(source_ckpt_path, map_location=device)
@@ -800,20 +739,13 @@ def run_stage2_loc_finetune(
     return stage2_history, best_staged_pix_dice, str(best_staged_ckpt_path)
 
 
-# ==============================================================================
-# Ana Eğitim Fonksiyonu
-# ==============================================================================
-
 def run_training(args: argparse.Namespace) -> Dict[str, Any]:
-    """Argümanlara göre tam eğitim döngüsünü koşturur."""
-    # 1. Determinizm
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
     random.seed(args.seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(args.seed)
 
-    # 2. Cihaz ve AMP Yapılandırması
     if args.device:
         device = torch.device(args.device)
     else:
@@ -831,7 +763,7 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
 
     if use_amp and torch.cuda.is_available() and hasattr(torch.cuda, "is_bf16_supported") and torch.cuda.is_bf16_supported():
         amp_dtype = torch.bfloat16
-        scaler = None  # bfloat16 ölçekleyici gerektirmez
+        scaler = None
         logger.info("AMP etkin: bfloat16 hassasiyeti seçildi (RTX 5080 uyumlu).")
     elif use_amp:
         amp_dtype = torch.float16
@@ -842,13 +774,11 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
         scaler = None
         logger.info("AMP devre dışı: float32 kullanılıyor.")
 
-    # 3. Dizinler
     ckpt_dir = Path(args.checkpoint_dir)
     ckpt_dir.mkdir(parents=True, exist_ok=True)
     log_dir = Path(args.log_dir)
     log_dir.mkdir(parents=True, exist_ok=True)
 
-    # 4. Veri Seti Oluşturma
     if args.smoke_test:
         logger.info("DUMAN TESTİ (Smoke Test): Sentetik veri kümeleri oluşturuluyor...")
         train_ds = SyntheticSmokeDataset(num_samples=128, target_size=224, seed=args.seed)
@@ -875,6 +805,7 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
             manipulations=["Deepfakes", "Face2Face", "FaceSwap", "NeuralTextures"],
             is_train=True,
             target_size=224,
+            sbi_mode=getattr(args, "sbi_mode", "multi_region"),
         )
         val_ds = DeepfakeFaceDataset(
             data_root=args.data_root,
@@ -898,7 +829,6 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
         loader_kwargs["persistent_workers"] = True
         loader_kwargs["prefetch_factor"] = args.prefetch_factor
 
-    # Dengeleyici Örnekleyici (BalancedBatchSampler)
     try:
         train_sampler = BalancedBatchSampler(train_ds, batch_size=batch_size, seed=args.seed)
         train_loader = DataLoader(
@@ -925,7 +855,6 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
     logger.info("Eğitim örnek sayısı: %d | Doğrulama örnek sayısı: %d | Batch boyutu: Train=%d, Val=%d | Workers=%d",
                 len(train_ds), len(val_ds), batch_size, val_batch_size, num_workers)
 
-    # 5. Model ve Kayıp
     is_phdnet = (args.model.lower() == "phdnet")
     model, criterion = create_model_and_loss(
         model_name=args.model,
@@ -940,9 +869,12 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
         ccm_real_margin=args.ccm_real_margin,
         lambda_rrr=args.lambda_rrr,
         lambda_weak_mask=args.lambda_weak_mask,
+        freq_drop_prob=getattr(args, "freq_drop_prob", 0.20),
+        disable_her=getattr(args, "disable_her", False),
+        disable_edge_guide=getattr(args, "disable_edge_guide", False),
+        loc_loss_mode=getattr(args, "loc_loss_mode", "composite"),
     )
 
-    # 6. Optimizer (Diferansiyel Öğrenme Oranı & 4-Grup Weight Decay Ayrımı) ve EMA
     if is_phdnet:
         backbone_decay: List[torch.Tensor] = []
         backbone_no_decay: List[torch.Tensor] = []
@@ -1011,7 +943,6 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
     history: List[Dict[str, Any]] = []
     patience_counter = 0
 
-    # Resume kontrolü
     resume_target = None
     if getattr(args, "resume", None):
         if args.resume == "auto":
@@ -1095,7 +1026,6 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
         eta_min_ratio=eta_min_ratio,
     )
 
-    # 7. Eğitim Döngüsü
     logger.info("Eğitim başlıyor: %s (ablasyon=%s, başlangıç_epoch=%d, toplam_epoch=%d, lr=%.1e, sabır=%d)",
                 args.model, args.ablation, start_epoch, epochs, args.lr, args.early_stop_patience)
 
@@ -1191,7 +1121,6 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
         }
         history.append(epoch_record)
 
-        # Bağımsız en iyi sınıflandırma ve lokalizasyon kontrol noktaları + bileşik Forensic kontrol noktası
         vid_auc = val_video["auc"]
         best_model_state = ema.ema.state_dict() if ema is not None else model.state_dict()
         ckpt_base_payload = {
@@ -1248,7 +1177,6 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
                 if epoch >= args.min_epochs and patience_counter >= args.early_stop_patience:
                     early_stop_triggered = True
 
-        # En son kontrol noktası (latest checkpoint) kaydı
         latest_payload: Dict[str, Any] = {
             "epoch": epoch,
             "model_name": args.model,
@@ -1268,7 +1196,6 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
             latest_payload["ema_state_dict"] = ema.state_dict()
         torch.save(latest_payload, latest_ckpt_path)
 
-        # Geçmiş JSON kaydı (erken durdurma break öncesinde yazılır, son epoch asla kaybolmaz)
         with open(history_path, "w", encoding="utf-8") as f:
             json.dump({
                 "model": args.model,
@@ -1286,7 +1213,6 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
             )
             break
 
-        # Süre / Saat Sınırı Kontrolü (Graceful Stop)
         should_stop = False
         if getattr(args, "max_duration_minutes", None) is not None:
             elapsed_min = (time.perf_counter() - t_start) / 60.0
@@ -1369,17 +1295,25 @@ def run_training(args: argparse.Namespace) -> Dict[str, Any]:
     }
 
 
-# ==============================================================================
-# CLI ve Giriş Noktası
-# ==============================================================================
-
 def parse_args(raw_args: Optional[List[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="PHD-Net / Meso-4 Eğitim Betiği")
     parser.add_argument("--model", type=str, default="phdnet", choices=["phdnet", "meso4"],
                         help="Eğitilecek model mimarisi")
     parser.add_argument("--ablation", type=str, default="full",
-                        choices=["full", "no_qpc", "no_lfg", "no_dfsc", "no_ccm", "classical_freq"],
+                        choices=["full", "no_qpc", "no_lfg", "no_dfsc", "no_ccm", "classical_freq", "monochrome_pc"],
                         help="Ablasyon varyantı")
+    parser.add_argument("--sbi_mode", type=str, default="multi_region",
+                        choices=["multi_region", "full_face", "none"],
+                        help="SBI sentetik manipülasyon kipi (varsayılan: multi_region)")
+    parser.add_argument("--freq_drop_prob", type=float, default=0.20,
+                        help="LFG içinde AC FreqDrop olasılığı (0.0 kapatır)")
+    parser.add_argument("--disable_her", action="store_true", default=False,
+                        help="LFG içinde HER log-fark ve her_spatial_gate kapısını kapat")
+    parser.add_argument("--disable_edge_guide", action="store_true", default=False,
+                        help="LocalizationHead 112x112 QPC edge_guide bağlantısını kapat")
+    parser.add_argument("--loc_loss_mode", type=str, default="composite",
+                        choices=["composite", "bce_dice"],
+                        help="Lokalizasyon kayıp kipi: composite (WBCE+Tversky+BDice) veya bce_dice")
     parser.add_argument("--data_root", type=str, default=None,
                         help="Kırpılmış yüz veri kümesi kök dizini (varsayılan: data/processed_faces)")
     parser.add_argument("--manifest_path", type=str, default=None,

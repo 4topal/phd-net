@@ -1,16 +1,3 @@
-"""Videolardan SCRFD-10G / YuNet ile yuz tespiti, %20 marjli 224x224 kirpma ve maske cikarim modulu.
-
-Ozellikler:
-- SCRFD-10G (5-nokta landmarkli, multi-stride {8, 16, 32} capraz olcekli) ONNXRuntime dedektoru
-- OpenCV FaceDetectorYN (YuNet 2023mar ONNX) geriye donuk uyumlu dedektor ve otomatik fallback
-- Model dosyasi yuklenmeden once SHA256 butunluk dogrulamasi ve ensure_scrfd_model yardimcisi
-- 5-nokta landmark agirlik merkezi ile bbox merkezini harmanlayan eksenel (axis-aligned) %20 marjli kare kirpma
-- Hibrit Birincil Yuz Secimi (Hybrid Primary Face Selection):
-    * Mode A (Mask-Guided): Resmi maske mevcutsa maske ile kesisen yuzu secme ve eszamanli 224x224 maske kirpimi
-    * Mode B (Continuity + Area * Score): Maske yoksa alan x (guven^2) x zamansal sureklilik faktorune gore secim
-- FF++ ve Celeb-DF v2 yapilandirilmis veri cikarimi (1:4 gercek/sahte dengeleme, c23/c40, manifest.json)
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -31,7 +18,7 @@ from project_paths import get_celebdf_root, get_datasets_root, get_ffpp_root
 
 KOD_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_YUNET_PATH = KOD_ROOT / "models" / "face_detection_yunet_2023mar.onnx"
-DEFAULT_MODEL_PATH = DEFAULT_YUNET_PATH  # Geriye donuk uyumluluk
+DEFAULT_MODEL_PATH = DEFAULT_YUNET_PATH
 DEFAULT_SCRFD_MODEL_PATH = KOD_ROOT / "models" / "scrfd_10g_bnkps.onnx"
 DEFAULT_LOG_PATH = KOD_ROOT / "outputs" / "logs" / "face_extractor_log.json"
 
@@ -76,7 +63,6 @@ class ExtractionSummary:
 
 
 def verify_sha256(file_path: Path, expected_sha256: str = YUNET_EXPECTED_SHA256) -> str:
-    """Model dosyasinin SHA256 ozetini hesaplar ve beklenen degerle dogrular."""
     if not file_path.is_file():
         raise FileNotFoundError(f"Model dosyasi bulunamadi: {file_path}")
     digest = hashlib.sha256(file_path.read_bytes()).hexdigest()
@@ -91,7 +77,6 @@ def ensure_scrfd_model(
     model_path: Optional[Path] = None,
     download_if_missing: bool = True,
 ) -> Path:
-    """SCRFD-10G ONNX model dosyasini kontrol eder, yoksa indirmeyi dener."""
     target = Path(model_path) if model_path is not None else DEFAULT_SCRFD_MODEL_PATH
     if target.is_file() and target.stat().st_size > 1024 * 1024:
         return target
@@ -118,7 +103,6 @@ def distance2bbox(
     distance: np.ndarray,
     max_shape: Optional[Tuple[int, int]] = None,
 ) -> np.ndarray:
-    """A merkezli mesafe tahminlerini [x1, y1, x2, y2] kutularina donusturur."""
     x1 = points[:, 0] - distance[:, 0]
     y1 = points[:, 1] - distance[:, 1]
     x2 = points[:, 0] + distance[:, 2]
@@ -136,7 +120,6 @@ def distance2kps(
     distance: np.ndarray,
     max_shape: Optional[Tuple[int, int]] = None,
 ) -> np.ndarray:
-    """A merkezli mesafe tahminlerini 5-nokta yuz landmarklarina donusturur."""
     preds = []
     for i in range(0, distance.shape[1], 2):
         px = points[:, 0] + distance[:, i]
@@ -156,13 +139,6 @@ def compute_crop_box(
     square_box: bool = True,
     landmarks_5pt: Optional[np.ndarray] = None,
 ) -> Tuple[int, int, int, int]:
-    """Yuz kutusu ve opsiyonel 5 landmark merkezine gore (x1, y1, x2, y2) piksel kutusunu hesaplar.
-
-    Landmarklar verildiginde 5-nokta agirlik merkezi ile bbox merkezi harmanlanir:
-      cx = 0.5 * bbox_cx + 0.5 * kps_cx
-      cy = 0.5 * bbox_cy + 0.5 * kps_cy
-    Dondurme yapilmaz (strictly axis-aligned).
-    """
     img_h, img_w = frame_shape[:2]
     x, y, w, h = bbox_xywh
     bbox_cx = x + 0.5 * w
@@ -210,7 +186,6 @@ def crop_face_with_margin(
     square_box: bool = True,
     landmarks_5pt: Optional[np.ndarray] = None,
 ) -> np.ndarray:
-    """Tespit edilen yuz kutusuna %20 marj ekleyip `target_size x target_size` kirpar."""
     x1, y1, x2, y2 = compute_crop_box(
         frame_bgr.shape[:2],
         bbox_xywh,
@@ -233,7 +208,6 @@ def crop_mask_with_box(
     target_size: int = 224,
     threshold: int = 128,
 ) -> np.ndarray:
-    """Ayni koordinat kutusuyla maskeyi keser, 224x224 boyutuna INTER_NEAREST ile ornekler ve esikler."""
     x1, y1, x2, y2 = crop_box
     crop = mask_frame_gray[y1:y2, x1:x2]
     resized = cv2.resize(crop, (target_size, target_size), interpolation=cv2.INTER_NEAREST)
@@ -246,12 +220,6 @@ def select_primary_face(
     prev_face_center: Optional[Tuple[float, float]] = None,
     frame_shape: Optional[Tuple[int, int]] = None,
 ) -> Optional[Tuple[Tuple[float, float, float, float], float, Optional[np.ndarray]]]:
-    """Hibrit Birincil Yuz Secimi:
-    - Mode A (Mask-Guided): Eger mask_frame_gray varsa ve non-zero (>30) pikseli varsa,
-      maske bolgesiyle en cok kesisen / en yakin yuzu secer.
-    - Mode B (Continuity + Area * Score): Maske yoksa veya bossa,
-      area * (score ** 2) * exp(-dist / diag) kriterine gore siralama yapar.
-    """
     if not detected_faces:
         return None
     if len(detected_faces) == 1:
@@ -260,7 +228,6 @@ def select_primary_face(
     img_h, img_w = frame_shape if frame_shape is not None else (1080, 1920)
     frame_diag = math.hypot(img_w, img_h)
 
-    # Mode A: Mask-Guided Selection
     if mask_frame_gray is not None:
         nonzero_count = int(np.count_nonzero(mask_frame_gray > 30))
         if nonzero_count > 30:
@@ -300,7 +267,6 @@ def select_primary_face(
             if best_face is not None and best_overlap > 10.0:
                 return best_face
 
-            # Kesisim azsa maske merkezine en yakin yuz
             min_dist = float("inf")
             best_face = None
             for face in detected_faces:
@@ -313,7 +279,6 @@ def select_primary_face(
             if best_face is not None:
                 return best_face
 
-    # Mode B: Continuity + Area * Score
     best_score = -1.0
     best_face = None
     for face in detected_faces:
@@ -335,7 +300,6 @@ def select_primary_face(
 
 
 class YuNetFaceExtractor:
-    """OpenCV YuNet tabanli yuz tespit ve on isleme sinifi."""
 
     def __init__(
         self,
@@ -371,7 +335,6 @@ class YuNetFaceExtractor:
     def detect_all_faces(
         self, frame_bgr: np.ndarray
     ) -> List[Tuple[Tuple[float, float, float, float], float, Optional[np.ndarray]]]:
-        """Karedeki tum yuzleri [(bbox_xywh, score, kps_5pt), ...] olarak dondurur."""
         h, w = frame_bgr.shape[:2]
         if (w, h) != self._current_input_size:
             self._detector.setInputSize((w, h))
@@ -388,7 +351,6 @@ class YuNetFaceExtractor:
             if bw <= 2.0 or bh <= 2.0:
                 continue
 
-            # YuNet 5-nokta landmark: re, le, nt, rc, lc
             if len(face) >= 15:
                 kps = np.array(
                     [
@@ -408,16 +370,13 @@ class YuNetFaceExtractor:
     def detect_primary_face(
         self, frame_bgr: np.ndarray
     ) -> Optional[Tuple[Tuple[float, float, float, float], float]]:
-        """Karedeki en yuksek guven skorlu yuzu `(bbox_xywh, score)` olarak dondurur (geriye donuk uyumlu)."""
         faces = self.detect_all_faces(frame_bgr)
         if not faces:
             return None
-        # En yuksek skorlu yuzu sec
         best = max(faces, key=lambda f: f[1])
         return best[0], best[1]
 
     def extract_face_crop(self, frame_bgr: np.ndarray) -> Optional[np.ndarray]:
-        """Tek bir BGR kareden 224x224 BGR yuz kirpmasi dondurur (yuz yoksa None)."""
         faces = self.detect_all_faces(frame_bgr)
         if not faces:
             return None
@@ -441,7 +400,6 @@ class YuNetFaceExtractor:
         frame_interval: int = 30,
         max_frames_per_video: Optional[int] = None,
     ) -> VideoExtractionStats:
-        """Tek bir videoyu isler, N karede bir yuz kirpip PNG olarak kaydeder."""
         cap = cv2.VideoCapture(str(video_path))
         if not cap.isOpened():
             logger.warning("Video acilamadi: %s", video_path)
@@ -511,7 +469,6 @@ class YuNetFaceExtractor:
 
 
 class SCRFDFaceExtractor:
-    """SCRFD-10G (10GF, 5-point landmark) ONNX tabanli yuksek dogruluklu yuz tespit sinifi."""
 
     def __init__(
         self,
@@ -589,7 +546,6 @@ class SCRFDFaceExtractor:
     def detect_all_faces(
         self, frame_bgr: np.ndarray
     ) -> List[Tuple[Tuple[float, float, float, float], float, Optional[np.ndarray]]]:
-        """Karedeki tum yuzleri [(bbox_xywh, score, kps_5pt), ...] listesi olarak tespit eder."""
         if self._session is None and self._cv_net is None:
             if self._fallback_yunet is not None:
                 return self._fallback_yunet.detect_all_faces(frame_bgr)
@@ -712,7 +668,6 @@ class SCRFDFaceExtractor:
         mask_frame_gray: Optional[np.ndarray] = None,
         prev_face_center: Optional[Tuple[float, float]] = None,
     ) -> Optional[Tuple[Tuple[float, float, float, float], float, Optional[np.ndarray]]]:
-        """Karedeki en uygun birincil yuzu Hibrit Secim ile dondurur."""
         faces = self.detect_all_faces(frame_bgr)
         return select_primary_face(
             faces,
@@ -727,7 +682,6 @@ class SCRFDFaceExtractor:
         mask_frame_gray: Optional[np.ndarray] = None,
         prev_face_center: Optional[Tuple[float, float]] = None,
     ) -> Tuple[Optional[np.ndarray], Optional[np.ndarray], Optional[Tuple[float, float]]]:
-        """Yuz (224x224), eslesmis maske (224x224 veya None) ve yuz merkezini dondurur."""
         selected = self.detect_primary_face(
             frame_bgr,
             mask_frame_gray=mask_frame_gray,
@@ -762,7 +716,6 @@ class SCRFDFaceExtractor:
 
 
 def collect_videos(data_dir: Path, max_videos: Optional[int] = None) -> List[Path]:
-    """Dizindeki video dosyalarini deterministik sirada hizli (os.scandir) listeler."""
     import os
     if not data_dir.exists():
         raise FileNotFoundError(f"Veri dizini bulunamadi: {data_dir}")
@@ -792,7 +745,6 @@ def collect_videos(data_dir: Path, max_videos: Optional[int] = None) -> List[Pat
 
 
 def get_evenly_spaced_frame_indices(total_frames: int, num_frames: int) -> List[int]:
-    """Videodan esit aralikli kare indeksleri uretir."""
     if total_frames <= 0:
         return []
     if total_frames <= num_frames:
@@ -813,7 +765,6 @@ def run_extraction(
     log_path: Optional[Path] = DEFAULT_LOG_PATH,
     detector_name: str = "yunet",
 ) -> ExtractionSummary:
-    """Verilen dizindeki videolari isler ve ozet raporu dondurur / kaydeder (geriye donuk uyumlu)."""
     if frame_interval < 1:
         raise ValueError("frame_interval >= 1 olmalidir.")
 
@@ -900,7 +851,6 @@ def _process_single_video_frames(
     num_frames: int = 8,
     overwrite_existing: bool = False,
 ) -> List[Dict[str, Any]]:
-    """Tek bir videodan belirtilen kare indekslerini okur, yuz + maske kirpar ve kaydeder."""
     expected_n = len(target_frame_indices) if target_frame_indices is not None else num_frames
     if face_out_dir.is_dir():
         existing_faces = sorted(face_out_dir.glob("frame_*.png"))
@@ -930,7 +880,6 @@ def _process_single_video_frames(
                 })
             return reused
         elif overwrite_existing and existing_faces:
-            # Beklenen sayidan azsa temiz re-extraction icin eski kareleri sil
             for fp in existing_faces:
                 try:
                     fp.unlink()
@@ -1061,7 +1010,6 @@ def run_dataset_extraction(
     num_workers: int = 16,
     overwrite_existing: bool = False,
 ) -> Dict[str, Any]:
-    """FF++ ve Celeb-DF v2 veri setleri icin yapilandirilmis toplu yuz/maske cikarim fonksiyonu."""
     from concurrent.futures import ThreadPoolExecutor, as_completed
     from tqdm import tqdm
     from dataset import build_or_load_ffpp_splits, is_video_in_split, parse_celebdf_test_list
@@ -1091,7 +1039,6 @@ def run_dataset_extraction(
         test_split_dict = splits.get("test", {})
         logger.info("FF++ Veri Seti Cikarimi: root=%s | kompresyon=%s | workers=%d", ffpp_root, compressions, num_workers)
 
-        # 1. Gercek Videolar (original_sequences/youtube): 32 kare/video
         for comp in compressions:
             yt_dir = ffpp_root / "original_sequences" / "youtube" / comp / "videos"
             if not yt_dir.is_dir():
@@ -1112,7 +1059,6 @@ def run_dataset_extraction(
                     "video_id": vid.stem,
                 })
 
-        # 1b. Gercek Videolar (original_sequences/actors): 32 kare/video
         for comp in compressions:
             actors_dir = ffpp_root / "original_sequences" / "actors" / comp / "videos"
             if not actors_dir.is_dir():
@@ -1133,7 +1079,6 @@ def run_dataset_extraction(
                     "video_id": vid.stem,
                 })
 
-        # 2. Egitim Manipulasyonlari: Deepfakes, Face2Face, FaceSwap, NeuralTextures (16 kare/video)
         train_manipulations = ["Deepfakes", "Face2Face", "FaceSwap", "NeuralTextures"]
         for manip in train_manipulations:
             for comp in compressions:
@@ -1167,7 +1112,6 @@ def run_dataset_extraction(
                         "video_id": vid.stem,
                     })
 
-        # 3. Protokol 2 Test Manipulasyonlari: FaceShifter ve DeepFakeDetection (Test split: 140 video/kompresyon, 8 kare/video)
         test_sets = [
             ("manipulated_sequences", "FaceShifter", 1),
             ("manipulated_sequences", "DeepFakeDetection", 1),
@@ -1379,37 +1323,31 @@ if __name__ == "__main__":
         sha = verify_sha256(DEFAULT_YUNET_PATH)
         print(f"[OK] YuNet ONNX SHA256 dogrulandi: {sha}")
 
-        # SCRFD test
         scrfd_det = SCRFDFaceExtractor(score_threshold=0.5)
         print(f"[OK] SCRFDFaceExtractor olusturuldu (Session: {scrfd_det._session is not None}, Fallback: {scrfd_det._fallback_yunet is not None})")
 
-        # Sentetik kare uzerinde test
         blank = np.zeros((480, 640, 3), dtype=np.uint8)
         faces_blank = scrfd_det.detect_all_faces(blank)
         assert len(faces_blank) == 0, "Bos karede yuz bulunmamaliydi!"
         print("[OK] Bos kare negatif yuz testi basarili.")
 
-        # crop_face_with_margin 5-point landmark testi
         test_bbox = (100.0, 100.0, 80.0, 80.0)
         test_kps = np.array([[120.0, 130.0], [160.0, 130.0], [140.0, 150.0], [125.0, 165.0], [155.0, 165.0]])
         crop_res = crop_face_with_margin(blank, test_bbox, margin_ratio=0.20, target_size=224, landmarks_5pt=test_kps)
         assert crop_res.shape == (224, 224, 3), f"Beklenen (224, 224, 3), alinan {crop_res.shape}"
         print("[OK] 5-point landmark ile crop_face_with_margin testi basarili.")
 
-        # Hybrid Primary Face Selection testi
-        # Mode A: Maske ile secim
         test_faces = [
             ((50.0, 50.0, 100.0, 100.0), 0.90, test_kps),
             ((300.0, 300.0, 100.0, 100.0), 0.85, test_kps),
         ]
         synthetic_mask = np.zeros((480, 640), dtype=np.uint8)
-        synthetic_mask[310:380, 310:380] = 255  # 2. yuzun uzerinde maske
+        synthetic_mask[310:380, 310:380] = 255
         selected_a = select_primary_face(test_faces, mask_frame_gray=synthetic_mask, frame_shape=(480, 640))
         assert selected_a is not None and selected_a[0][0] == 300.0, "Mode A maske ile kesisen yuzu secmeliydi!"
         print("[OK] Hybrid Selection Mode A (Mask-Guided) basarili.")
 
-        # Mode B: Zamansal sureklilik testi
-        prev_c = (55.0, 55.0)  # 1. yuze yakin
+        prev_c = (55.0, 55.0)
         selected_b = select_primary_face(test_faces, mask_frame_gray=None, prev_face_center=prev_c, frame_shape=(480, 640))
         assert selected_b is not None and selected_b[0][0] == 50.0, "Mode B onceki merkeze yakin yuzu secmeliydi!"
         print("[OK] Hybrid Selection Mode B (Continuity) basarili.")

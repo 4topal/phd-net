@@ -1,0 +1,93 @@
+[
+  {
+    "category": "cat1_roc",
+    "filename": "cat1_roc.png",
+    "paper_title": "Wavelet-Driven Generalizable Framework for Deepfake Face Forgery Detection",
+    "authors": "Lalith Bharadwaj Baru, Rohit Boddeda, Shilhora Akshay Patel, Sai Mohan Gajapaka",
+    "year": 2025,
+    "arxiv_id": "2409.18301",
+    "venue": "WACV Workshops 2025 / arXiv",
+    "figure_ref": "Fig. 2a",
+    "source_url": "https://arxiv.org/html/2409.18301v3",
+    "caption_tr": "DDIM tabanlı difüzyon sahtecilikleri üzerinde 12 farklı tespit modelinin çoklu ROC eğrisi ve AUC karşılaştırması (Wavelet-CLIP vs. Xception, F3Net, SPSL, RECCE, CLIP vb.).",
+    "why_notable_tr": "Sabit bir karar eşiğine bağımlı kalmadan tüm yanlış pozitif oranı (False Positive Rate, FPR) ve doğru pozitif oranı (True Positive Rate, TPR) spektrumunda 12 dedektörü aynı eksende kıyasladığı için literatürde standart değerlendirme biçimini yansıtır. Özellikle geleneksel frekans ve uzamsal dedektörlerin (F3Net, RECCE) görünmeyen difüzyon sahteciliklerinde rastgele tahmin köşegenine yaklaşmasını, temel model (Foundation Model) tabanlı yaklaşımların (CLIP, Wavelet-CLIP) ise 0.88+ eğri altı alan (AUC) bandına çıkışını tek bakışta gösterir."
+  },
+  {
+    "category": "cat2_robustness",
+    "filename": "cat2_robustness.png",
+    "paper_title": "TALL: Thumbnail Layout for Deepfake Video Detection",
+    "authors": "Yuting Xu, Jian Liang, Gengyun Jia, Ziming Yang, Yanhao Zhang, Ran He",
+    "year": 2023,
+    "arxiv_id": "2307.07494",
+    "venue": "ICCV 2023",
+    "figure_ref": "Fig. 4",
+    "source_url": "https://arxiv.org/html/2307.07494v3",
+    "caption_tr": "Yedi farklı bozulma türünde (doygunluk, kontrast, blok bozulması, Gauss gürültüsü, Gauss bulanıklığı, pikselleştirme, video sıkıştırma ve ortalama) 0–5 şiddet düzeylerine karşı video düzeyi AUC (%) aşınma eğrileri.",
+    "why_notable_tr": "Sosyal medya iletimi sırasında oluşan görsel pertürbasyonlar altında modellerin dayanıklılık (Robustness) davranışını beş şiddet düzeyinde (Severity 0–5) sistematik biçimde ölçtüğü için referans niteliğindedir. Gauss gürültüsü (Gaussian Noise) ve Gauss bulanıklığı (Gaussian Blur) gibi işlemlerde klasik uzamsal ağların (Xception, CNN-GRU) %50 rastgele tahmin sınırına çöküşü ile uzamsal-zamansal modellerin (TALL-Swin, LipForensics) direnci arasındaki makası açıkça belgeler."
+  },
+  {
+    "category": "cat3_gradcam",
+    "filename": "cat3_gradcam.png",
+    "paper_title": "Transcending Forgery Specificity with Latent Space Augmentation for Generalizable Deepfake Detection",
+    "authors": "Zhiyuan Yan, Yuhao Luo, Siwei Lyu, Qingshan Liu, Baoyuan Wu",
+    "year": 2024,
+    "arxiv_id": "2311.11278",
+    "venue": "CVPR 2024",
+    "figure_ref": "Fig. 5",
+    "source_url": "https://arxiv.org/html/2311.11278v2",
+    "caption_tr": "FaceForensics++ veri kümesindeki dört manipülasyon türünde (DF, F2F, FS, NT) temel model (EFNB4) ile önerilen LSDA yönteminin Grad-CAM aktivasyon haritalarının gerçek manipülasyon maskesi (GT Mask) ile karşılaştırılması.",
+    "why_notable_tr": "Açıklanabilir yapay zekâ (Explainable AI, XAI) doğrulamasında sınıf aktivasyon ısı haritalarının (Grad-CAM) yalnızca görsel sezgi sunmakla kalmayıp yer gerçeği maskesiyle (Ground Truth Mask) yan yana konarak hizalanmasını gösterdiği için örnek teşkil eder. Temel modelin (Baseline) kısayol öğrenimine (Shortcut Learning) kayan dar/dağınık odağına karşılık genelleştirilmiş modelin yüz karıştırma sınırları (Blending Boundaries) ve manipüle edilen bölgenin bütününe odaklandığını kanıtlar."
+  },
+  {
+    "category": "cat4_tsne",
+    "filename": "cat4_tsne.png",
+    "paper_title": "RoGA: Towards Generalizable Deepfake Detection through Robust Gradient Alignment",
+    "authors": "Lingyu Qiu, Ke Jiang, Xiaoyang Tan",
+    "year": 2025,
+    "arxiv_id": "2505.20653",
+    "venue": "ICME 2025",
+    "figure_ref": "Fig. 4",
+    "source_url": "https://arxiv.org/html/2505.20653v1",
+    "caption_tr": "FaceForensics++ (c23) üzerinde eğitilen ResNet34 temel modeli (sol) ile gradyan hizalamalı RoGA modelinin (sağ) gerçek (Real) ve dört sahtecilik sınıfına (DF, F2F, FS, NT) ait gizli özellik uzayı t-SNE izdüşümü.",
+    "why_notable_tr": "Derin sahtecilik dedektörlerinin yalnızca ikili sınıflandırma başarımını değil, gizli uzaydaki (Latent Space) temsil ayrışımını göstermek için en yaygın kullanılan t-SNE (t-Distributed Stochastic Neighbor Embedding) görselleştirme şablonudur. Temel omurgada birbirine karışmış olan sahtecilik türlerinin, önerilen düzenlileştirme sonrasında hem gerçek örneklerden hem de manipülasyon aileleri arasında sıkı kümelere (Cluster Cohesion) ayrıştığını net biçimde ortaya koyar."
+  },
+  {
+    "category": "cat5_auc_flops",
+    "filename": "cat5_auc_flops.png",
+    "paper_title": "A Spatial-Frequency Aware Multi-Scale Fusion Network for Real-Time Deepfake Detection",
+    "authors": "Libo Lv, Tianyi Wang, Mengxiao Huang, Ruixia Liu, Yinglong Wang",
+    "year": 2025,
+    "arxiv_id": "2508.20449",
+    "venue": "arXiv",
+    "figure_ref": "Fig. 3",
+    "source_url": "https://arxiv.org/html/2508.20449v1",
+    "caption_tr": "12 deepfake tespit yönteminin çapraz-veri kümesi ortalama AUC başarımı ile hesaplama karmaşıklığı (FLOPs, G) arasındaki ödünleşimi gösteren saçılım grafiği.",
+    "why_notable_tr": "Gerçek zamanlı ve kaynak kısıtlı adli bilişim senaryolarında model başarımının tek başına yeterli olmadığını, hesaplama bütçesiyle (Floating Point Operations, FLOPs) birlikte değerlendirilmesi gerektiğini gösteren Pareto-verimlilik (Pareto Frontier) grafiğidir. Sol üst köşedeki ideal bölgeyi (düşük FLOPs, yüksek ortalama AUC) işaret ederek hafif mimarilerin (SFMFNet) ağır omurgalar (Xception, SPSL, Face X-ray) karşısındaki verimlilik üstünlüğünü özetler."
+  },
+  {
+    "category": "cat6_localization",
+    "filename": "cat6_localization.png",
+    "paper_title": "Delocate: Detection and Localization for Deepfake Videos with Randomly-Located Tampered Traces",
+    "authors": "Juan Hu, Xin Liao, Difei Gao, Satoshi Tsutsui, Qian Wang, Zheng Qin, Mike Zheng Shou",
+    "year": 2024,
+    "arxiv_id": "2401.13516",
+    "venue": "arXiv",
+    "figure_ref": "Fig. 4",
+    "source_url": "https://arxiv.org/html/2401.13516v5",
+    "caption_tr": "Eğitim içi (FF++: DF, F2F, FS, NT) ve çapraz-veri kümesi (CDF, DFo, DFDC) ile gerçek (Real) örnekler üzerinde orijinal görüntü, yer gerçeği maskesi (Ground Truth) ve dört farklı yöntemin piksel düzeyi lokalizasyon tahminleri.",
+    "why_notable_tr": "Yüz manipülasyonu tespitinde ikili kararın ötesine geçip piksel düzeyinde sahtecilik lokalizasyonunu (Pixel-Level Forgery Localization) değerlendiren standart nitel karşılaştırma panelidir. Gerçek yüzlerde sıfır yanlış pozitif (boş siyah maske) korunurken hem eğitim içi yöntemlerde hem de görülmemiş veri kümelerinde (Cross-Dataset) manipüle edilen yüz sınırlarının yer gerçeği maskesiyle (Ground Truth Mask) tutarlılığını doğrular."
+  },
+  {
+    "category": "cat7_vlm_xai",
+    "filename": "cat7_vlm_xai.png",
+    "paper_title": "FakeShield: Explainable Image Forgery Detection and Localization via Multi-modal Large Language Models",
+    "authors": "Zhipei Xu, Xuanyu Zhang, Runyi Li, Zecheng Tang, Qing Huang, Jian Zhang",
+    "year": 2025,
+    "arxiv_id": "2410.02761",
+    "venue": "ICLR 2025",
+    "figure_ref": "Fig. 15",
+    "source_url": "https://arxiv.org/html/2410.02761v4",
+    "caption_tr": "DFFD veri kümesinden deepfake yüz örnekleri üzerinde FakeShield çok modlu büyük dil modelinin (MLLM) ürettiği doğal dil adli gerekçelendirme, tahmin edilen manipülasyon maskesi ve IoU skorları.",
+    "why_notable_tr": "Yeni nesil açıklanabilir adli bilişim (Explainable Forensics) araştırmalarında görsel-dil modellerinin (Vision-Language Models / Multimodal LLMs) nasıl konumlandığını gösteren öncü bir örnektir. Yalnızca gerçek/sahte etiketi veya piksel maskesi (Intersection over Union, IoU) üretmekle kalmayıp; aydınlatma uyumsuzluğu, cilt dokusu geçişi ve kenar yumuşatma izleri gibi adli kanıtları uzman olmayan kullanıcıların da okuyabileceği yapılandırılmış doğal dil raporlarına dönüştürür."
+  }
+]

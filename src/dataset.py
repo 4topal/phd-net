@@ -1,26 +1,3 @@
-"""PHD-Net Veri Yükleyici, Ayrım Üretici ve Örnekleme Modülü.
-
-Bileşenler:
-1. FF++ Leak-Free 720/140/140 Ayrım Üretici (`build_or_load_ffpp_splits`):
-   - 1000 baz video kimliği (`000`..`999`) ve `A_B` manipüle çiftleri üzerinde bağlantılı bileşenleri
-     deterministik (seed=42) olarak 720 eğitim / 140 doğrulama / 140 test şeklinde ayırır.
-   - Çapraz split veri sızıntısını (data leakage) kesin olarak önler.
-2. Celeb-DF v2 Test Listesi Ayrıştırıcı (`parse_celebdf_test_list`):
-   - `List_of_testing_videos.txt` dosyasını okur.
-   - Celeb-DF'in `1=Real, 0=Fake` etiketini PHD-Net adli standardına (`0=Real, 1=Fake`) dönüştürür.
-3. `DeepfakeFaceDataset` (`torch.utils.data.Dataset`):
-   - Kırpılmış 224x224 yüzleri ve eşlenik ikili adli maskeleri okur.
-   - Standart çıktı sözlüğü:
-     `{"rgb": (3, 224, 224), "label": int, "mask": (1, 224, 224), "has_mask": bool, ...}`
-   - Eğitim kipinde senkronize yatay çevirme, hafif parlaklık/kontrast jitter ve bellek-içi JPEG simülasyonu.
-4. `BalancedBatchSampler` (`torch.utils.data.Sampler`):
-   - Her mini-batch'in tam olarak %50 Gerçek (label=0) ve %50 Sahte (label=1, manipülasyon türleri
-     ve sıkıştırma seviyeleri arasında dengeli) olmasını garanti eder.
-5. `SyntheticSmokeDataset` (`torch.utils.data.Dataset`):
-   - Bellek-içi sentetik adli veri seti üreterek `--smoke_test` kipinin diskte veri olmadan
-     hemen çalışmasını sağlar.
-"""
-
 from __future__ import annotations
 
 import io
@@ -41,7 +18,6 @@ from torch.utils.data import Dataset, Sampler
 try:
     from project_paths import PROJECT_ROOT, get_celebdf_root, get_datasets_root, get_ffpp_root
 except ImportError:
-    # Güvenli yedek yol fonksiyonları
     _REPO_ROOT = Path(__file__).resolve().parents[1]
 
     def get_datasets_root() -> Path:
@@ -70,29 +46,11 @@ logger = logging.getLogger("phdnet.dataset")
 DEFAULT_SPLITS_PATH = PROJECT_ROOT / "outputs" / "splits" / "ffpp_splits.json"
 
 
-# ==============================================================================
-# 1. FF++ Leak-Free 720 / 140 / 140 Split Builder
-# ==============================================================================
-
 def build_or_load_ffpp_splits(
     splits_path: Optional[Path] = None,
     ffpp_root: Optional[Path] = None,
     seed: int = 42,
 ) -> Dict[str, Dict[str, List[str]]]:
-    """FaceForensics++ 1000 baz kimlik ve manipülasyon çiftlerini deterministik olarak ayırır.
-
-    Her manipüle `A_B` videosunda kaynak `B` ve hedef `A` kimliklerinin aynı split içinde
-    kalmasını garantilemek için bağlı bileşenler (connected components) seed=42 ile
-    360 bileşen (720 kimlik) eğitim, 70 bileşen (140 kimlik) doğrulama ve 70 bileşen (140 kimlik)
-    test olarak ayrılır.
-
-    Döndürülen yapı:
-        {
-            "train": {"base_ids": [... 720 ...], "pair_ids": [... 720 ...]},
-            "val": {"base_ids": [... 140 ...], "pair_ids": [... 140 ...]},
-            "test": {"base_ids": [... 140 ...], "pair_ids": [... 140 ...]}
-        }
-    """
     path = Path(splits_path) if splits_path is not None else DEFAULT_SPLITS_PATH
     if path.is_file():
         try:
@@ -103,7 +61,6 @@ def build_or_load_ffpp_splits(
         except Exception as e:
             logger.warning("Mevcut split dosyası okunamadı (%s), yeniden oluşturuluyor: %s", path, e)
 
-    # 1. Çiftleri topla veya sentetik eşleme kur
     root = Path(ffpp_root) if ffpp_root is not None else get_ffpp_root()
     deepfakes_vids = root / "manipulated_sequences" / "Deepfakes" / "c23" / "videos"
     pair_stems: List[str] = []
@@ -112,8 +69,6 @@ def build_or_load_ffpp_splits(
         pair_stems = sorted([p.stem for p in deepfakes_vids.glob("*.mp4") if "_" in p.stem])
 
     if not pair_stems:
-        # Disk üzerinde bulunamazsa standart FF++ simetrik eşleme kur (000_003, 003_000 vb.)
-        # 1000 kimlik için 500 ardışık çift (2k, 2k+1)
         pair_stems = []
         for i in range(0, 1000, 2):
             a_str = f"{i:03d}"
@@ -121,7 +76,6 @@ def build_or_load_ffpp_splits(
             pair_stems.append(f"{a_str}_{b_str}")
             pair_stems.append(f"{b_str}_{a_str}")
 
-    # 2. Çizge üzerinde bağlı bileşenleri (connected components) bul
     adj: Dict[str, set[str]] = defaultdict(set)
     for p in pair_stems:
         parts = p.split("_")
@@ -130,7 +84,6 @@ def build_or_load_ffpp_splits(
             adj[u].add(v)
             adj[v].add(u)
 
-    # 1000 baz kimliğin tamamını kapsa
     for i in range(1000):
         s = f"{i:03d}"
         if s not in adj:
@@ -152,11 +105,9 @@ def build_or_load_ffpp_splits(
                         queue.append(nbr)
             components.append(sorted(comp))
 
-    # 3. Deterministik karıştırma (seed=42)
     rng = random.Random(seed)
     rng.shuffle(components)
 
-    # Hedef: 720 train / 140 val / 140 test kimlik
     train_ids_set: set[str] = set()
     val_ids_set: set[str] = set()
     test_ids_set: set[str] = set()
@@ -169,7 +120,6 @@ def build_or_load_ffpp_splits(
         else:
             test_ids_set.update(comp)
 
-    # 4. Çiftleri split kümelerine ata (tamamen sızıntısız)
     pair_set = set(pair_stems)
     train_pairs = sorted([p for p in pair_set if p.split("_")[0] in train_ids_set and p.split("_")[1] in train_ids_set])
     val_pairs = sorted([p for p in pair_set if p.split("_")[0] in val_ids_set and p.split("_")[1] in val_ids_set])
@@ -190,7 +140,6 @@ def build_or_load_ffpp_splits(
         },
     }
 
-    # Diske kaydet
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:
@@ -204,7 +153,6 @@ def build_or_load_ffpp_splits(
 
 
 def is_video_in_split(split_dict: Dict[str, List[str]], video_id: str) -> bool:
-    """Verilen video stem veya baz kimliğin split içinde olup olmadığını denetler."""
     base_ids = set(split_dict.get("base_ids", []))
     pair_ids = set(split_dict.get("pair_ids", []))
 
@@ -216,33 +164,10 @@ def is_video_in_split(split_dict: Dict[str, List[str]], video_id: str) -> bool:
     return False
 
 
-# ==============================================================================
-# 2. Celeb-DF v2 Test Listesi Ayrıştırıcı
-# ==============================================================================
-
 def parse_celebdf_test_list(
     celebdf_root: Optional[Path] = None,
     test_list_path: Optional[Path] = None,
 ) -> List[Dict[str, Any]]:
-    """Celeb-DF v2 resmi test listesini ayrıştırır.
-
-    Format: `<orig_label> <rel_path>`
-    DİKKAT: Celeb-DF resmi `List_of_testing_videos.txt` içinde:
-      - `1` = Real
-      - `0` = Fake / Synthesis
-    PHD-Net adli standardına dönüştürülür:
-      - `0` = Real
-      - `1` = Fake
-
-    Döndürülen liste elemanları:
-      {
-          "label": int (0 veya 1),
-          "rel_path": str,
-          "video_id": str (dosya stem),
-          "video_path": Path,
-          "is_real": bool,
-      }
-    """
     root = Path(celebdf_root) if celebdf_root is not None else get_celebdf_root()
     txt_path = Path(test_list_path) if test_list_path is not None else root / "List_of_testing_videos.txt"
 
@@ -260,7 +185,6 @@ def parse_celebdf_test_list(
                 orig_label_str, rel_path_str = parts[0], parts[1].strip()
                 rel_path = Path(rel_path_str.replace("\\", "/"))
 
-                # Celeb-DF dönüşümü: 1 -> Real (0), 0 -> Fake (1)
                 orig_label = int(orig_label_str)
                 label = 0 if orig_label == 1 else 1
 
@@ -277,7 +201,6 @@ def parse_celebdf_test_list(
         logger.info("Celeb-DF test listesi okundu: %d video (%s)", len(entries), txt_path)
         return entries
 
-    # Dosya yoksa Celeb-real ve Celeb-synthesis dizinlerini tara
     logger.warning("Celeb-DF List_of_testing_videos.txt bulunamadı (%s). Dizin taranıyor...", txt_path)
     real_dir = root / "Celeb-real"
     synth_dir = root / "Celeb-synthesis"
@@ -286,7 +209,6 @@ def parse_celebdf_test_list(
         real_vids = sorted(real_dir.glob("*.mp4")) if real_dir.is_dir() else []
         synth_vids = sorted(synth_dir.glob("*.mp4")) if synth_dir.is_dir() else []
 
-        # Deterministik test seçimi (örnek: 178 real, 340 fake veya mevcutların %20'si)
         rng = random.Random(42)
         rng.shuffle(real_vids)
         rng.shuffle(synth_vids)
@@ -326,7 +248,6 @@ def check_celebdf_official_status(
     celebdf_root: Optional[Union[str, Path]] = None,
     test_list_path: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Any]:
-    """Celeb-DF v2 değerlendirme dizininin resmi 518-video benchmark olup olmadığını denetler."""
     root = Path(celebdf_root) if celebdf_root is not None else get_celebdf_root()
     txt_path = Path(test_list_path) if test_list_path is not None else root / "List_of_testing_videos.txt"
     yt_dir = root / "YouTube-real"
@@ -347,24 +268,7 @@ def check_celebdf_official_status(
     }
 
 
-# ==============================================================================
-# 3. DeepfakeFaceDataset (torch.utils.data.Dataset)
-# ==============================================================================
-
 class DeepfakeFaceDataset(Dataset):
-    """Kırpılmış yüz kareleri ve adli zemin gerçekliği maskeleri için PyTorch Veri Seti.
-
-    Çıktı Sözlüğü:
-        {
-            "rgb": torch.FloatTensor (3, 224, 224) in [0.0, 1.0],
-            "label": int (0: Real, 1: Fake),
-            "mask": torch.FloatTensor (1, 224, 224) in {0.0, 1.0},
-            "has_mask": bool (Real için True [0-maskesi]; DF/F2F/DFD için True; FS/NT/CelebDF için False),
-            "video_id": str,
-            "manipulation": str,
-            "compression": str,
-        }
-    """
 
     MASKED_MANIPULATIONS = {"Deepfakes", "Face2Face", "DeepFakeDetection"}
 
@@ -381,14 +285,15 @@ class DeepfakeFaceDataset(Dataset):
         target_size: int = 224,
         jpeg_sim_prob: float = 0.45,
         sbi_prob: float = 0.35,
+        sbi_mode: str = "multi_region",
     ) -> None:
         super().__init__()
         self.target_size = target_size
         self.is_train = is_train
         self.jpeg_sim_prob = jpeg_sim_prob
-        self.sbi_prob = sbi_prob
+        self.sbi_prob = 0.0 if sbi_mode == "none" else sbi_prob
+        self.sbi_mode = sbi_mode
 
-        # 1. Örnekleri topla
         raw_samples: List[Dict[str, Any]] = []
         if data_root is None and samples is None and manifest_path is None:
             default_root = PROJECT_ROOT / "data" / "processed_faces"
@@ -402,7 +307,6 @@ class DeepfakeFaceDataset(Dataset):
         elif data_root is not None and Path(data_root).is_dir():
             raw_samples = self._scan_data_root(Path(data_root))
 
-        # 2. Split filtreleme
         if split is not None:
             splits = build_or_load_ffpp_splits(splits_path=splits_path)
             split_dict = splits.get(split, {})
@@ -417,7 +321,6 @@ class DeepfakeFaceDataset(Dataset):
                     filtered.append(s)
             raw_samples = filtered
 
-        # 3. Sıkıştırma ve Manipülasyon filtreleme
         if compressions is not None:
             c_set = set(compressions)
             raw_samples = [
@@ -449,7 +352,6 @@ class DeepfakeFaceDataset(Dataset):
 
     @staticmethod
     def _normalize_item(item: Dict[str, Any], base_dir: Path) -> Dict[str, Any]:
-        """Manifest veya sözlük girdisini standart veri kümesi anahtarlarına dönüştürür."""
         norm = dict(item)
         rgb_p = norm.get("rgb_path") or norm.get("frame_path")
         if rgb_p is not None:
@@ -466,7 +368,6 @@ class DeepfakeFaceDataset(Dataset):
         return norm
 
     def _load_manifest_file(self, m_path: Path) -> List[Dict[str, Any]]:
-        """Bir manifest JSON dosyasını okuyup yolları mutlak hale getirir."""
         with open(m_path, "r", encoding="utf-8") as f:
             manifest_data = json.load(f)
         entries: List[Dict[str, Any]] = []
@@ -478,7 +379,6 @@ class DeepfakeFaceDataset(Dataset):
         return [self._normalize_item(e, base_dir) for e in entries]
 
     def _scan_data_root(self, root: Path) -> List[Dict[str, Any]]:
-        """Dizin hiyerarşisindeki manifest dosyalarını veya yüz/maske resimlerini tarar."""
         manifest_candidates = [
             root / "manifest_ffpp.json",
             root / "manifest_celebdf.json",
@@ -510,12 +410,10 @@ class DeepfakeFaceDataset(Dataset):
                 continue
 
             rel_parts = img_path.relative_to(root).parts
-            # Tahmini etiket ve manipülasyon
             path_str = str(img_path).lower()
             is_real = any(x in path_str for x in ("youtube", "original", "celeb-real", "youtube-real", "actors", "real"))
             label = 0 if is_real else 1
 
-            # Manipülasyon türü
             manip = "youtube" if is_real else "unknown_fake"
             if "actors" in path_str:
                 manip = "actors"
@@ -531,7 +429,6 @@ class DeepfakeFaceDataset(Dataset):
                         manip = m
                         break
 
-            # Sıkıştırma
             comp = "c23"
             if "c40" in path_str:
                 comp = "c40"
@@ -565,21 +462,13 @@ class DeepfakeFaceDataset(Dataset):
         return len(self.samples)
 
     def _generate_sbi(self, rgb_np: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-        """Gerçek yüzden çalışma anında Anatomik-Spektral Self-Blended Images (SBI) üretir.
-
-        Anatomik 14-noktalı yüz kabuğu ile YCrCb cilt olasılığı kesiştirilir; kaynak kopyaya
-        mikro-afin bükme, %70 olasılıkla çözünürlük/spektral düşürme-yükseltme ve hafif Lab
-        renk/parlaklık kayması uygulanıp çok ölçekli yumuşak sınır ile harmanlanır.
-        """
         h, w = rgb_np.shape[:2]
         I_base = rgb_np.copy()
 
-        # Kopya 1 (Taban): Hafif varyasyon
         a1 = 1.0 + random.uniform(-0.06, 0.06)
         b1 = random.uniform(-10.0, 10.0)
         copy1 = np.clip(I_base.astype(np.float32) * a1 + b1, 0.0, 255.0)
 
-        # Kopya 2 (Kaynak): Mikro-afin hizalama bükmesi
         cx, cy = w / 2.0, h / 2.0
         angle = random.uniform(-2.5, 2.5)
         scale = random.uniform(0.975, 1.025)
@@ -590,14 +479,12 @@ class DeepfakeFaceDataset(Dataset):
         M_aff[1, 2] += ty
         warped2 = cv2.warpAffine(I_base, M_aff, (w, h), borderMode=cv2.BORDER_REFLECT)
 
-        # %70 olasılıkla çözünürlük / spektral uyumsuzluk (downscale -> upscale)
         if random.random() < 0.70:
             s = random.choice([64, 80, 96, 112, 144])
             interp_up = random.choice([cv2.INTER_LINEAR, cv2.INTER_CUBIC])
             small = cv2.resize(warped2, (s, s), interpolation=cv2.INTER_AREA)
             warped2 = cv2.resize(small, (w, h), interpolation=interp_up)
 
-        # Hafif Lab renk/parlaklık kayması + kontrast/parlaklık jitter
         lab2 = cv2.cvtColor(warped2, cv2.COLOR_RGB2LAB).astype(np.float32)
         lab2[:, :, 0] = np.clip(lab2[:, :, 0] + random.uniform(-6.0, 6.0), 0.0, 255.0)
         lab2[:, :, 1] = np.clip(lab2[:, :, 1] + random.uniform(-4.0, 4.0), 0.0, 255.0)
@@ -607,7 +494,6 @@ class DeepfakeFaceDataset(Dataset):
         b2 = random.uniform(-12.0, 12.0)
         copy2_final = np.clip(rgb_lab * a2 + b2, 0.0, 255.0)
 
-        # Anatomik 14-noktalı yüz kabuğu (SCRFD kutusu içinde ±%4 elastik titreşim)
         canonical_pts = [
             (0.50, 0.18), (0.64, 0.21), (0.74, 0.31), (0.78, 0.45),
             (0.75, 0.60), (0.67, 0.74), (0.58, 0.83), (0.50, 0.86),
@@ -622,7 +508,6 @@ class DeepfakeFaceDataset(Dataset):
         M_hull = np.zeros((h, w), dtype=np.uint8)
         cv2.fillPoly(M_hull, [np.array(pts, dtype=np.int32).reshape((-1, 1, 2))], 1)
 
-        # YCrCb cilt olasılığı kesişimi (merkez yüz yamasından uyarlamalı istatistik)
         ycrcb = cv2.cvtColor(I_base, cv2.COLOR_RGB2YCrCb).astype(np.float32)
         cr = ycrcb[:, :, 1]
         cb = ycrcb[:, :, 2]
@@ -640,14 +525,11 @@ class DeepfakeFaceDataset(Dataset):
         if int(M_hull_skin.sum()) < int(0.05 * h * w):
             M_hull_skin = M_hull > 0
 
-        # 3 rastgele harmanlama kipi: tam yüz (%40), anatomik alt-bölge (%30), yerel DFD yaması (%30)
-        mode_r = random.random()
+        mode_r = 0.0 if self.sbi_mode == "full_face" else random.random()
         if mode_r < 0.40:
-            # Kip A: Tam yüz anatomik kabuk + YCrCb cilt kesişimi
             mask_raw = M_hull_skin.astype(np.uint8) * 255
             sigma = random.uniform(2.5, 9.0)
         elif mode_r < 0.70:
-            # Kip B: Anatomik alt-bölge (göz/kaş, ağız/çene, burun/orta yüz, sol/sağ yanak)
             sub_mask = np.zeros((h, w), dtype=bool)
             region_choice = random.choice(["upper", "lower", "center", "left_cheek", "right_cheek"])
             if region_choice == "upper":
@@ -669,12 +551,10 @@ class DeepfakeFaceDataset(Dataset):
             mask_raw = sub_inter.astype(np.uint8) * 255
             sigma = random.uniform(2.5, 9.0)
         else:
-            # Kip C: Yerel DFD benzeri yama ([0.18W, 0.82W] x [0.18H, 0.82H] içinde ~%15-%45 yüz alanı)
             mask_raw = np.zeros((h, w), dtype=np.uint8)
             x_min, x_max = int(0.18 * w), int(0.82 * w)
             y_min, y_max = int(0.18 * h), int(0.82 * h)
             if random.random() < 0.5:
-                # Yuvarlatılmış dikdörtgen
                 pw = int(random.uniform(0.25, 0.43) * w)
                 ph = int(random.uniform(0.25, 0.43) * h)
                 x0 = random.randint(x_min, max(x_min, x_max - pw))
@@ -686,7 +566,6 @@ class DeepfakeFaceDataset(Dataset):
                 for cx_r, cy_r in [(x0 + rad, y0 + rad), (x1 - rad, y0 + rad), (x0 + rad, y1 - rad), (x1 - rad, y1 - rad)]:
                     cv2.circle(mask_raw, (cx_r, cy_r), rad, 255, -1)
             else:
-                # 5-8 köşeli dışbükey çokgen
                 n_pts = random.randint(5, 8)
                 pcx = random.uniform(0.34, 0.66) * w
                 pcy = random.uniform(0.34, 0.66) * h
@@ -702,7 +581,6 @@ class DeepfakeFaceDataset(Dataset):
                 cv2.fillPoly(mask_raw, [hull_pts], 255)
             sigma = random.uniform(1.5, 7.0)
 
-        # Çok ölçekli sınır yumuşatma: isteğe bağlı 3x3 morfoloji + Gauss bulanıklaştırma
         morph_r = random.random()
         if morph_r < 0.33:
             mask_raw = cv2.erode(mask_raw, np.ones((3, 3), dtype=np.uint8), iterations=1)
@@ -713,14 +591,12 @@ class DeepfakeFaceDataset(Dataset):
         mask_smooth = cv2.GaussianBlur(mask_raw, (ksize, ksize), sigma)
         M = mask_smooth.astype(np.float32) / 255.0
 
-        # Adli ikili maske: mask = (M > 0.15); boş maske olasılığına karşı güvenli geri dönüş
         mask_binary = ((M > 0.15).astype(np.float32) * 255.0).astype(np.uint8)
         if int((mask_binary > 0).sum()) == 0:
             mask_smooth = cv2.GaussianBlur(M_hull_skin.astype(np.uint8) * 255, (9, 9), 3.0)
             M = mask_smooth.astype(np.float32) / 255.0
             mask_binary = ((M > 0.15).astype(np.float32) * 255.0).astype(np.uint8)
 
-        # İki kopyayı M ile harmanla
         M_3d = M[:, :, np.newaxis]
         blended = (1.0 - M_3d) * copy1 + M_3d * copy2_final
         blended_rgb = np.clip(blended, 0.0, 255.0).astype(np.uint8)
@@ -730,15 +606,12 @@ class DeepfakeFaceDataset(Dataset):
     def _apply_augmentations(
         self, rgb_np: np.ndarray, mask_np: np.ndarray
     ) -> Tuple[np.ndarray, np.ndarray]:
-        """Eğitim veri artırmaları: senkronize çevirme, crop, jitter, blur, JPEG, erasing."""
         h, w = rgb_np.shape[:2]
 
-        # 1. Senkronize Yatay Çevirme (%50 olasılık)
         if random.random() < 0.5:
             rgb_np = np.fliplr(rgb_np).copy()
             mask_np = np.fliplr(mask_np).copy()
 
-        # 2. Senkronize RandomResizedCrop (ölçek: 0.82 - 1.0)
         scale = random.uniform(0.82, 1.0)
         crop_size = max(16, min(h, w, int(round(min(h, w) * math.sqrt(scale)))))
         if crop_size < min(h, w):
@@ -749,28 +622,23 @@ class DeepfakeFaceDataset(Dataset):
             rgb_np = cv2.resize(rgb_crop, (w, h), interpolation=cv2.INTER_LINEAR)
             mask_np = cv2.resize(mask_crop, (w, h), interpolation=cv2.INTER_NEAREST)
 
-        # 3. Hafif Parlaklık ve Kontrast Jitter (±10%)
-        alpha = 1.0 + random.uniform(-0.10, 0.10)  # Kontrast
-        beta = random.uniform(-0.10, 0.10) * 255.0  # Parlaklık
+        alpha = 1.0 + random.uniform(-0.10, 0.10)
+        beta = random.uniform(-0.10, 0.10) * 255.0
         rgb_np = np.clip(rgb_np.astype(np.float32) * alpha + beta, 0.0, 255.0).astype(np.uint8)
 
-        # 4. Hafif ColorJitter (Doygunluk ve Renk Özü / Saturation & Hue) (p=0.50)
         if random.random() < 0.50:
             hsv = cv2.cvtColor(rgb_np, cv2.COLOR_RGB2HSV).astype(np.float32)
             hsv[:, :, 0] = (hsv[:, :, 0] + random.uniform(-8.0, 8.0)) % 180.0
             hsv[:, :, 1] = np.clip(hsv[:, :, 1] * random.uniform(0.85, 1.15), 0.0, 255.0)
             rgb_np = cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2RGB)
 
-        # 5. GaussianBlur (p=0.20, 3x3 veya 5x5)
         if random.random() < 0.20:
             ksize = random.choice([3, 5])
             sigma = random.uniform(0.5, 1.5)
             rgb_np = cv2.GaussianBlur(rgb_np, (ksize, ksize), sigma)
 
-        # 6. Bellek-İçi Rastgele JPEG Sıkıştırma Simülasyonu (prob=jpeg_sim_prob)
         if random.random() < self.jpeg_sim_prob:
             quality = random.randint(35, 95)
-            # OpenCV BGR sırasıyla kodlar
             bgr = cv2.cvtColor(rgb_np, cv2.COLOR_RGB2BGR)
             success, encoded = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
             if success:
@@ -778,7 +646,6 @@ class DeepfakeFaceDataset(Dataset):
                 if decoded is not None:
                     rgb_np = cv2.cvtColor(decoded, cv2.COLOR_BGR2RGB)
 
-        # 7. Senkronize RandomErasing / Cutout (p=0.20, küçük yamalar)
         if random.random() < 0.20:
             patch_h = random.randint(max(8, int(0.08 * h)), max(16, int(0.22 * h)))
             patch_w = random.randint(max(8, int(0.08 * w)), max(16, int(0.22 * w)))
@@ -803,7 +670,6 @@ class DeepfakeFaceDataset(Dataset):
         comp = str(item.get("compression", "c23"))
         mask_path = item.get("mask_path")
 
-        # 1. RGB Resmi Yükle
         if rgb_path is not None and Path(rgb_path).is_file():
             bgr = cv2.imread(str(rgb_path), cv2.IMREAD_COLOR)
             if bgr is None:
@@ -813,20 +679,16 @@ class DeepfakeFaceDataset(Dataset):
                     bgr = cv2.resize(bgr, (self.target_size, self.target_size), interpolation=cv2.INTER_LINEAR)
                 rgb_np = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
         else:
-            # Bellek-içi veya sentetik örnek
             rgb_np = item.get("rgb_np")
             if rgb_np is None:
                 rgb_np = np.random.randint(0, 256, (self.target_size, self.target_size, 3), dtype=np.uint8)
 
-        # 2. Maske Yükle ve `has_mask` Belirle
         mask_np = np.zeros((self.target_size, self.target_size), dtype=np.uint8)
         has_mask = False
 
         if label == 0:
-            # Gerçek yüzler için zemin gerçekliği maskesi 0'dır, kısmi kayba dahil edilir
             has_mask = True
         else:
-            # Sahte yüzler için sadece resmi maske varsa dahil edilir
             if mask_path is not None and Path(mask_path).is_file():
                 m_gray = cv2.imread(str(mask_path), cv2.IMREAD_GRAYSCALE)
                 if m_gray is not None:
@@ -843,7 +705,6 @@ class DeepfakeFaceDataset(Dataset):
             else:
                 has_mask = False
 
-        # 3. SBI (Self-Blended Images) sahte üretimi (Eğitim kipi ve gerçek örnekler için)
         do_sbi = force_sbi if (force_sbi is not None) else (random.random() < self.sbi_prob)
         if self.is_train and label == 0 and do_sbi:
             rgb_np, mask_np = self._generate_sbi(rgb_np)
@@ -851,15 +712,11 @@ class DeepfakeFaceDataset(Dataset):
             manip = "SBI"
             has_mask = True
 
-        # 4. Eğitim Artırmaları
         if self.is_train:
             rgb_np, mask_np = self._apply_augmentations(rgb_np, mask_np)
 
-        # 5. PyTorch Tensörlerine Dönüştür
-        # RGB: (H, W, 3) uint8 -> (3, H, W) float32 in [0.0, 1.0] (ImageNet normalizasyonu PHDNet içinde yapilacak)
         rgb_tensor = torch.from_numpy(rgb_np).permute(2, 0, 1).float().div(255.0)
 
-        # Maske: (H, W) uint8 -> (1, H, W) float32 in {0.0, 1.0}
         mask_tensor = (torch.from_numpy(mask_np).unsqueeze(0).float().div(255.0) > 0.1).float()
 
         return {
@@ -874,16 +731,7 @@ class DeepfakeFaceDataset(Dataset):
         }
 
 
-# ==============================================================================
-# 4. BalancedBatchSampler (torch.utils.data.Sampler)
-# ==============================================================================
-
 class BalancedBatchSampler(Sampler):
-    """Her mini-batch'te %50 Gerçek (label=0) ve %50 Sahte (label=1) sağlayan örnekleyici.
-
-    Sahte örnekler mevcut manipülasyon yöntemleri (`Deepfakes`, `Face2Face`, `FaceSwap`, `NeuralTextures`)
-    ve sıkıştırma seviyeleri (`c23`, `c40`) arasında eşit dağıtılır.
-    """
 
     def __init__(
         self,
@@ -905,9 +753,9 @@ class BalancedBatchSampler(Sampler):
             (batch_size % 4 == 0)
             and getattr(dataset, "is_train", False)
             and hasattr(dataset, "_generate_sbi")
+            and getattr(dataset, "sbi_mode", "multi_region") != "none"
         )
 
-        # Örnek indekslerini ayrıştır (Disk I/O yapmadan, doğrudan bellekteki metadata üzerinden hızlı okuma)
         self.real_indices: List[int] = []
         self.fake_groups: Dict[str, List[int]] = defaultdict(list)
 
@@ -939,7 +787,6 @@ class BalancedBatchSampler(Sampler):
         self.n_sbi = max(1, (self.batch_size * 3) // 16) if self.use_det_sbi else 0
         self.n_fake = self.half_b - self.n_sbi
 
-        # Kalıcı havuzlar ve işaretçiler (her epoch'ta sıfırdan karıştırmayı önler)
         self._real_pool: List[int] = list(self.real_indices)
         self.rng.shuffle(self._real_pool)
         self._real_ptr: int = 0
@@ -952,7 +799,6 @@ class BalancedBatchSampler(Sampler):
         self._group_cursor: int = 0
 
     def __len__(self) -> int:
-        # Gerçek veya sahte örnek sayısına göre batch sayısı kestirimi
         total_fake = sum(len(g) for g in self.fake_groups.values())
         max_samples = max(len(self.real_indices), total_fake)
         batches = max_samples // self.half_b
@@ -982,13 +828,10 @@ class BalancedBatchSampler(Sampler):
         for _ in range(num_batches):
             if self.use_det_sbi:
                 batch_det: List[Tuple[int, bool]] = []
-                # 1. Gerçek örnekler (half_b adet)
                 for _ in range(self.half_b):
                     batch_det.append((self._next_real(), False))
-                # 2. SBI örnekleri (n_sbi adet, real_pool üzerinden)
                 for _ in range(self.n_sbi):
                     batch_det.append((self._next_real(), True))
-                # 3. Veri seti sahte örnekleri (n_fake = half_b - n_sbi adet, manipülasyonlar arasında dengeli)
                 for _ in range(self.n_fake):
                     batch_det.append((self._next_fake(), False))
 
@@ -996,10 +839,8 @@ class BalancedBatchSampler(Sampler):
                 yield batch_det
             else:
                 batch: List[int] = []
-                # 1. Gerçek örnekler (half_b adet)
                 for _ in range(self.half_b):
                     batch.append(self._next_real())
-                # 2. Sahte örnekler (half_b adet, manipülasyonlar arasında dengeli)
                 for _ in range(self.half_b):
                     batch.append(self._next_fake())
 
@@ -1007,12 +848,7 @@ class BalancedBatchSampler(Sampler):
                 yield batch
 
 
-# ==============================================================================
-# 5. SyntheticSmokeDataset (Bellek-içi Hızlı Duman Testi)
-# ==============================================================================
-
 class SyntheticSmokeDataset(Dataset):
-    """Eğitim ve değerlendirme hatlarını diskte yüzler çıkarılmadan test eden sentetik veri seti."""
 
     def __init__(
         self,
@@ -1038,7 +874,6 @@ class SyntheticSmokeDataset(Dataset):
 
         self.items: List[Dict[str, Any]] = []
         for i in range(num_samples):
-            # Yarı gerçek, yarı sahte
             if i % 2 == 0:
                 manip, label, has_m = "youtube", 0, True
                 vid_id = f"smoke_real_{(i // 2) % 8:03d}"
@@ -1049,20 +884,15 @@ class SyntheticSmokeDataset(Dataset):
 
             comp = compressions[i % 2]
 
-            # Sentetik RGB (H, W, 3)
-            # Doku oluşturmak için hafif renk gradyanı + gürültü
             base_color = self.rng.integers(50, 200, size=(3,), dtype=np.uint8)
             noise = self.rng.integers(-20, 21, size=(target_size, target_size, 3), dtype=np.int16)
             rgb_arr = np.clip(base_color[None, None, :] + noise, 0, 255).astype(np.uint8)
 
-            # Sentetik Maske
             mask_arr = np.zeros((target_size, target_size), dtype=np.uint8)
             if label == 1 and has_m:
-                # Merkeze 64x64 manipülasyon kutusu
                 c = target_size // 2
                 r = 32
                 mask_arr[c - r : c + r, c - r : c + r] = 255
-                # Sahte bölgeye renk sapması ekle
                 rgb_arr[c - r : c + r, c - r : c + r, 0] = np.clip(
                     rgb_arr[c - r : c + r, c - r : c + r, 0].astype(int) + 35, 0, 255
                 )
@@ -1098,14 +928,9 @@ class SyntheticSmokeDataset(Dataset):
         }
 
 
-# ==============================================================================
-# Modül Öz-Testi
-# ==============================================================================
-
 if __name__ == "__main__":
     print("=== dataset.py Doğrulama ve Fonksiyonel Öz-Test ===")
 
-    # 1. Split Builder Testi
     splits = build_or_load_ffpp_splits(seed=42)
     print(f"[OK] FF++ Split: train={len(splits['train']['base_ids'])} baz / {len(splits['train']['pair_ids'])} çift, "
           f"val={len(splits['val']['base_ids'])} baz / {len(splits['val']['pair_ids'])} çift, "
@@ -1114,11 +939,9 @@ if __name__ == "__main__":
     assert len(splits["val"]["base_ids"]) == 140
     assert len(splits["test"]["base_ids"]) == 140
 
-    # 2. Celeb-DF Parser Testi
     celeb_samples = parse_celebdf_test_list()
     print(f"[OK] Celeb-DF Test Örnekleri: {len(celeb_samples)} video")
 
-    # 3. SyntheticSmokeDataset ve BalancedBatchSampler Testi
     smoke_ds = SyntheticSmokeDataset(num_samples=64, target_size=224, seed=42)
     assert len(smoke_ds) == 64
     s0 = smoke_ds[0]
@@ -1135,14 +958,12 @@ if __name__ == "__main__":
     print(f"     Batch 0 Dağılımı: {n_real} Real / {n_fake} Fake (tam %50/%50 denge)")
     assert n_real == 8 and n_fake == 8
 
-    # 4. Split ve Manipulasyon Filtreleme Testi (actors ve DFD)
     dummy_samples = [
         {"video_id": "000", "label": 0, "manipulation": "youtube", "compression": "c23", "rgb_np": np.zeros((224, 224, 3), dtype=np.uint8)},
         {"video_id": "actor_01", "label": 0, "manipulation": "actors", "compression": "c23", "rgb_np": np.zeros((224, 224, 3), dtype=np.uint8)},
         {"video_id": "dfd_01", "label": 1, "manipulation": "DeepFakeDetection", "compression": "c23", "rgb_np": np.zeros((224, 224, 3), dtype=np.uint8)},
         {"video_id": "000_003", "label": 1, "manipulation": "Deepfakes", "compression": "c23", "rgb_np": np.zeros((224, 224, 3), dtype=np.uint8)},
     ]
-    # DFD testi: allowed_real yalnizca actors olmali, youtube filtrelenmeli
     dfd_ds = DeepfakeFaceDataset(
         samples=dummy_samples,
         split="test",
@@ -1155,7 +976,6 @@ if __name__ == "__main__":
     assert "youtube" not in dfd_manips, "youtube videolari DFD seti ile karistirilmamali!"
     assert "Deepfakes" not in dfd_manips
 
-    # 5. On-the-fly SBI Uretimi ve RGB [0, 1] Araligi Testi
     real_sample = [{"video_id": "000", "label": 0, "manipulation": "youtube", "compression": "c23", "rgb_np": np.full((224, 224, 3), 128, dtype=np.uint8)}]
     sbi_ds = DeepfakeFaceDataset(samples=real_sample, is_train=True, sbi_prob=1.0)
     sbi_item = sbi_ds[0]
@@ -1168,7 +988,6 @@ if __name__ == "__main__":
     assert sbi_item["mask"].shape == (1, 224, 224), f"Mask boyutu (1, 224, 224) olmali, alinan: {sbi_item['mask'].shape}"
     assert sbi_item["rgb"].min() >= 0.0 and sbi_item["rgb"].max() <= 1.0, "RGB tensöru [0.0, 1.0] float32 araliginda kalmali!"
 
-    # 6. Guclendirilmis Veri Artirma (Augmentation) Testi
     aug_rgb, aug_mask = sbi_ds._apply_augmentations(np.zeros((224, 224, 3), dtype=np.uint8), np.zeros((224, 224), dtype=np.uint8))
     assert aug_rgb.shape == (224, 224, 3)
     assert aug_mask.shape == (224, 224)
