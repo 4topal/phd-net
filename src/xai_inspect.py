@@ -246,7 +246,10 @@ def build_stratified_groups(
             if not test_vid_ids or str(s.get("video_id", "")) in test_vid_ids
         ]
     else:
-        celeb_samples = test_entries
+        celeb_samples = [
+            e for e in test_entries
+            if e.get("rgb_path") or e.get("frame_path") or e.get("rgb_np") is not None
+        ]
 
     celeb_fake = [s for s in celeb_samples if int(s.get("label", -1)) == 1]
     celeb_real = [s for s in celeb_samples if int(s.get("label", -1)) == 0]
@@ -535,9 +538,16 @@ def _render_panel(
 
         ax = axes[r_idx, 2]
         ax.imshow(rgb)
-        im_pm = ax.imshow(pred_mask, cmap="inferno", alpha=0.55, vmin=0.0, vmax=1.0)
-        ax.set_title(f"Pred Mask (mean={pred_mask.mean():.2f})", fontsize=8.5)
-        fig.colorbar(im_pm, ax=ax, fraction=0.046, pad=0.03)
+        if pred_mask is not None:
+            im_pm = ax.imshow(pred_mask, cmap="inferno", alpha=0.55, vmin=0.0, vmax=1.0)
+            ax.set_title(f"Pred Mask (mean={pred_mask.mean():.2f})", fontsize=8.5)
+            fig.colorbar(im_pm, ax=ax, fraction=0.046, pad=0.03)
+        else:
+            ax.text(
+                rgb.shape[1] * 0.5, rgb.shape[0] * 0.5, "No Pred Mask",
+                color="white", ha="center", va="center", fontsize=9, fontweight="bold",
+            )
+            ax.set_title("Pred Mask (N/A)", fontsize=8.5)
 
         ax = axes[r_idx, 3]
         ax.imshow(rgb)

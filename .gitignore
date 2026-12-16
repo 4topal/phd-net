@@ -10,7 +10,10 @@ build/
 # Datasets and Processed Faces (never track raw video/image frames)
 data/
 datasets/
+docs/
 outputs/
+outputs_v3/
+paper_assets/
 *.mp4
 *.avi
 *.mkv

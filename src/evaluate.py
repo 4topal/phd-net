@@ -662,14 +662,26 @@ def evaluate_protocol3_celebdf(
             target_size=224,
         )
         if len(full_celeb_ds.samples) > 0:
-            filtered_samples = [
-                s for s in full_celeb_ds.samples
-                if not test_vid_ids or str(s.get("video_id", "")) in test_vid_ids
-            ]
-            if filtered_samples:
+            if test_vid_ids:
+                filtered_samples = [
+                    s for s in full_celeb_ds.samples
+                    if str(s.get("video_id", "")) in test_vid_ids
+                ]
+                if not filtered_samples:
+                    raise RuntimeError(
+                        f"Celeb-DF test list ({len(test_vid_ids)} videos) matched 0 samples in {celeb_manifest}."
+                    )
                 full_celeb_ds.samples = filtered_samples
             celeb_ds = full_celeb_ds
         else:
+            has_image_entries = any(
+                e.get("rgb_path") or e.get("frame_path") or e.get("rgb_np") is not None
+                for e in test_entries
+            )
+            if not has_image_entries:
+                raise FileNotFoundError(
+                    f"Celeb-DF extracted faces/manifest not found at {celeb_manifest}; cannot evaluate video-only entries."
+                )
             celeb_ds = DeepfakeFaceDataset(
                 samples=test_entries,
                 data_root=args.data_root,
