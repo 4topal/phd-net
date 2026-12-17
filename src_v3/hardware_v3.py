@@ -1009,7 +1009,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         "--ablation",
         type=str,
         default="full",
-        choices=["full", "no_qpc", "no_lfg", "no_dfsc", "classical_freq", "no_ccm", "monochrome_pc"],
+        choices=["full", "no_qpc", "no_lfg", "no_dfsc", "classical_freq", "no_ccm", "monochrome_pc", "baseline"],
     )
     parser.add_argument("--checkpoint", type=str, default=None)
     parser.add_argument("--devices", type=str, default="cuda,cpu")

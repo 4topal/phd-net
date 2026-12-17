@@ -910,7 +910,7 @@ def _criterion_call(criterion: Any, outputs: Dict[str, Any], labels: torch.Tenso
 def _make_criterion(args: Any, device: torch.device) -> Any:
     pool = {
         "lambda_dice": args.lambda_dice,
-        "lambda_ccm": 0.0 if args.ablation == "no_ccm" else args.lambda_ccm,
+        "lambda_ccm": 0.0 if args.ablation in ("no_ccm", "baseline") else args.lambda_ccm,
         "lambda_rrr": args.lambda_rrr,
         "lambda_weak_mask": args.lambda_weak_mask,
         "label_smoothing": args.label_smoothing,
@@ -2170,7 +2170,7 @@ def _call_root_fn(fn: Any, fallback: Path, args: Any = None) -> Path:
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="PHD-Net v3 two-stage FaceForensics++ training")
     parser.add_argument("--model", type=str, default="phdnet", choices=["phdnet", "meso4"])
-    parser.add_argument("--ablation", type=str, default="full", choices=["full", "no_qpc", "no_lfg", "no_dfsc", "classical_freq", "no_ccm", "monochrome_pc"])
+    parser.add_argument("--ablation", type=str, default="full", choices=["full", "no_qpc", "no_lfg", "no_dfsc", "classical_freq", "no_ccm", "monochrome_pc", "baseline"])
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--train_compression", type=str, default="c23", choices=["c23", "c40", "c23_c40"])
     parser.add_argument("--exclude_manipulations", type=str, default="")
@@ -2205,6 +2205,15 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--smoke_test", action="store_true")
     parser.add_argument("--allow_any_detector", action="store_true")
     args = parser.parse_args()
+    if args.ablation == "baseline":
+        # The baseline has no CCM or localization head: only the BCE classification loss
+        # on the same data, SBI recipe and optimiser as the full model.
+        forced = {"lambda_dice": 0.0, "lambda_ccm": 0.0, "lambda_rrr": 0.0, "lambda_weak_mask": 0.0, "stage2_loc_epochs": 0}
+        changed = {key: value for key, value in forced.items() if getattr(args, key) != value}
+        for key, value in forced.items():
+            setattr(args, key, value)
+        if changed:
+            print(f"baseline ablation: forcing {changed}")
     if args.smoke_test:
         args.epochs = 2
         args.stage2_loc_epochs = 1

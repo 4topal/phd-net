@@ -192,10 +192,14 @@ class PHDNet(nn.Module):
         disable_edge_guide: bool = False,
     ) -> None:
         super().__init__()
-        valid_modes = {"full", "no_qpc", "no_lfg", "no_dfsc", "classical_freq", "no_ccm", "monochrome_pc"}
+        valid_modes = {"full", "no_qpc", "no_lfg", "no_dfsc", "classical_freq", "no_ccm", "monochrome_pc", "baseline"}
         if ablation_mode not in valid_modes:
             raise ValueError(f"Geçersiz ablation_mode: {ablation_mode}. Desteklenenler: {valid_modes}")
         self.ablation_mode = ablation_mode
+        # baseline: plain EdgeNeXt-XS (stages 0-2) + global pool + neck + classifier.
+        # No QPC, LFG/HER, DFSC, CCM head or localization head. Every other mode builds
+        # its modules in exactly the same order as before, so seeded initialisation is unchanged.
+        is_baseline = ablation_mode == "baseline"
         self.preprocessor = PHDNetPreprocessor(use_monochrome_pc=(ablation_mode == "monochrome_pc"))
 
         self.register_buffer(
@@ -245,12 +249,15 @@ class PHDNet(nn.Module):
         c_28 = feature_channels[1]
         c_14 = feature_channels[2]
 
-        if self.ablation_mode != "no_qpc":
+        if self.ablation_mode not in ("no_qpc", "baseline"):
             self.phase_gate = PhaseAttentionGate(spatial_channels=c_56, qpc_channels=3, hidden_channels=32)
         else:
             self.phase_gate = None
 
-        if self.ablation_mode == "classical_freq":
+        if is_baseline:
+            self.freq_branch = None
+            self.classical_extractor = None
+        elif self.ablation_mode == "classical_freq":
             self.freq_branch = None
             self.classical_extractor = ClassicalFrequencyExtractor(low_max=low_max, mid_max=mid_max)
             self.classical_proj_28 = nn.Sequential(
@@ -278,30 +285,38 @@ class PHDNet(nn.Module):
             )
             self.classical_extractor = None
 
-        use_cg = self.ablation_mode != "no_dfsc"
-        self.dfsc_28 = DynamicFreqSpatialCalibration(spatial_dim=c_28, freq_dim=96, out_dim=160, use_cross_gating=use_cg)
-        self.dfsc_14 = DynamicFreqSpatialCalibration(spatial_dim=c_14, freq_dim=160, out_dim=352, use_cross_gating=use_cg)
+        if is_baseline:
+            self.dfsc_28 = None
+            self.dfsc_14 = None
+            self.bridge_28_to_14 = None
+        else:
+            use_cg = self.ablation_mode != "no_dfsc"
+            self.dfsc_28 = DynamicFreqSpatialCalibration(spatial_dim=c_28, freq_dim=96, out_dim=160, use_cross_gating=use_cg)
+            self.dfsc_14 = DynamicFreqSpatialCalibration(spatial_dim=c_14, freq_dim=160, out_dim=352, use_cross_gating=use_cg)
 
-        self.bridge_28_to_14 = nn.Sequential(
-            nn.Conv2d(160, 160, kernel_size=3, stride=2, padding=1, groups=160, bias=False),
-            nn.BatchNorm2d(160),
-            nn.SiLU(inplace=True),
-            nn.Conv2d(160, 352, kernel_size=1, bias=False),
-            nn.BatchNorm2d(352),
-        )
+            self.bridge_28_to_14 = nn.Sequential(
+                nn.Conv2d(160, 160, kernel_size=3, stride=2, padding=1, groups=160, bias=False),
+                nn.BatchNorm2d(160),
+                nn.SiLU(inplace=True),
+                nn.Conv2d(160, 352, kernel_size=1, bias=False),
+                nn.BatchNorm2d(352),
+            )
 
         self.global_pool = nn.AdaptiveAvgPool2d(1)
         self.shared_neck = nn.Sequential(
-            nn.Linear(352, 256, bias=False),
+            nn.Linear(c_14 if is_baseline else 352, 256, bias=False),
             nn.BatchNorm1d(256),
             nn.SiLU(inplace=True),
         )
-        self.contrastive_head = nn.Sequential(
-            nn.Linear(256, 256, bias=False),
-            nn.BatchNorm1d(256),
-            nn.SiLU(inplace=True),
-            nn.Linear(256, embed_dim, bias=True),
-        )
+        if is_baseline:
+            self.contrastive_head = None
+        else:
+            self.contrastive_head = nn.Sequential(
+                nn.Linear(256, 256, bias=False),
+                nn.BatchNorm1d(256),
+                nn.SiLU(inplace=True),
+                nn.Linear(256, embed_dim, bias=True),
+            )
         self.classifier = nn.Sequential(
             nn.Dropout(p=dropout),
             nn.Linear(256, 128),
@@ -309,13 +324,16 @@ class PHDNet(nn.Module):
             nn.Linear(128, 1),
         )
 
-        self.localization_head = LocalizationHead(
-            in_dim_14=352,
-            skip_dim_28=160,
-            skip_dim_56=c_56,
-            mid_dim=96,
-            use_edge_guide=(not disable_edge_guide),
-        )
+        if is_baseline:
+            self.localization_head = None
+        else:
+            self.localization_head = LocalizationHead(
+                in_dim_14=352,
+                skip_dim_28=160,
+                skip_dim_56=c_56,
+                mid_dim=96,
+                use_edge_guide=(not disable_edge_guide),
+            )
 
     def classify_from_pooled(self, pooled: torch.Tensor) -> torch.Tensor:
         return self.classifier(self.shared_neck(pooled))
@@ -327,12 +345,12 @@ class PHDNet(nn.Module):
         dct_blocks: Optional[torch.Tensor] = None,
         compute_mask: bool = True,
     ) -> Dict[str, Any]:
-        if self.ablation_mode != "no_qpc" and qpc_map is None:
+        if self.ablation_mode not in ("no_qpc", "baseline") and qpc_map is None:
             qpc_map = self.preprocessor.qpc(rgb)
         if qpc_map is not None and qpc_map.shape[1] == 1:
             qpc_map = qpc_map.repeat(1, 3, 1, 1)
 
-        if self.ablation_mode not in ("no_lfg", "classical_freq") and dct_blocks is None:
+        if self.ablation_mode not in ("no_lfg", "classical_freq", "baseline") and dct_blocks is None:
             dct_blocks = self.preprocessor.block_dct(rgb)
 
         rgb_norm = (rgb - self.imagenet_mean) / self.imagenet_std
@@ -367,6 +385,19 @@ class PHDNet(nn.Module):
                 s_56_gated = s_56
 
         b = rgb.shape[0]
+        if self.ablation_mode == "baseline":
+            pooled = self.global_pool(s_14).flatten(1)
+            neck = self.shared_neck(pooled)
+            logits = self.classifier(neck)
+            return {
+                "logits": logits,
+                "embedding": F.normalize(neck, p=2, dim=-1),
+                "mask_logits": None,
+                "her_global": s_14.new_zeros(b),
+                "fused_14": s_14,
+                "pooled": pooled,
+            }
+
         if self.ablation_mode == "no_lfg":
             f_28 = s_28.new_zeros(b, 96, s_28.shape[2], s_28.shape[3])
             f_14 = s_14.new_zeros(b, 160, s_14.shape[2], s_14.shape[3])
