@@ -30,6 +30,7 @@ checkpoints/
 models/*.onnx
 !models/face_detection_yunet_2023mar.onnx
 models/torch_cache/
+models/hf_cache/
 
 # Environment and IDE
 .env

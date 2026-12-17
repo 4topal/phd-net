@@ -61,7 +61,10 @@ $PodmanArgs = @(
     '--shm-size', '4g',
     '--volume', "${ProjectDir}:/workspace",
     '--workdir', '/workspace',
-    '--env', 'PYTHONPATH=/workspace/src:/workspace'
+    '--env', 'PYTHONPATH=/workspace/src:/workspace',
+    # Persistent Hugging Face cache (timm pretrained backbones). Without it every --rm container
+    # downloads the weights again, and a failed download used to fall back to random init.
+    '--env', 'HF_HOME=/workspace/models/hf_cache'
 )
 
 if (Test-Path -LiteralPath $DatasetsHost -PathType Container) {

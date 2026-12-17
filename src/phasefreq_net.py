@@ -218,6 +218,9 @@ class PHDNet(nn.Module):
             model_name = "edgenext_x_small"
 
         self.spatial_backbone = None
+        # True only when ImageNet weights were actually loaded; train_v3 refuses to train
+        # when pretrained weights were requested but this stays False.
+        self.backbone_pretrained = False
         if use_pretrained_backbone:
             try:
                 self.spatial_backbone = timm.create_model(
@@ -227,6 +230,7 @@ class PHDNet(nn.Module):
                     out_indices=(0, 1, 2),
                     drop_path_rate=drop_path_rate,
                 )
+                self.backbone_pretrained = True
             except Exception as e:
                 logger.warning(
                     "Önceden eğitilmiş %s ağırlıkları çevrimdışı veya yüklenemedi (%s). "

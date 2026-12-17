@@ -2008,6 +2008,14 @@ def _build_model(args: Any, device: torch.device) -> Any:
         model = _Meso4Wrapper(_build_meso4())
     else:
         model = _build_phdnet(args)
+        if not args.no_pretrained and not getattr(model, "backbone_pretrained", False):
+            # PHDNet falls back to random backbone weights when the ImageNet download fails;
+            # a protocol run must not silently train from scratch.
+            raise RuntimeError(
+                "ImageNet-pretrained backbone weights could not be loaded (see the warning above); "
+                "refusing to train from random init. Check network access or HF_HOME cache, "
+                "or pass --no_pretrained to train from scratch on purpose."
+            )
     return model.to(device)
 
 
@@ -2068,6 +2076,7 @@ def collect_run_manifest(args: Any, model: Any, splits: Any, processed_root: Opt
         "git_commit": _git_commit(),
         "processed_manifest": _processed_manifest_summary(processed_root) if processed_root is not None else None,
         "total_params": total_params,
+        "backbone_pretrained": bool(getattr(model, "backbone_pretrained", False)),
         "trainable_params": trainable_params,
     }
 
@@ -2289,7 +2298,7 @@ def main() -> None:
         backend = (pm.get("metadata") or {}).get("detector_backend")
         if backend != "retinaface_pytorch":
             raise RuntimeError(f"protocol requires faces extracted with retinaface_pytorch, found {backend!r} in {pm.get('path')}; pass --allow_any_detector to override")
-    print(f"model: {args.model} ablation: {args.ablation} total_params: {manifest['total_params']} trainable_params: {manifest['trainable_params']}")
+    print(f"model: {args.model} ablation: {args.ablation} total_params: {manifest['total_params']} trainable_params: {manifest['trainable_params']} backbone_pretrained: {manifest['backbone_pretrained']}")
     print(f"split source: {manifest['split_source']} split hash: {split_hash}")
     criterion = _make_criterion(args, device)
     optimizer = _build_stage1_optimizer(model, args)
