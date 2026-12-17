@@ -480,28 +480,29 @@ class UnifiedForensicsDatasetV3(Dataset):
         self.include_nt_mask = bool(include_nt_mask)
         self.invert_mask_polarity = bool(invert_mask_polarity)
         self.transform_fn = transform_fn
-        self._pending_sbi_counts: Dict[int, int] = {}
         self._real_on_real_control = False
 
     def __len__(self) -> int:
         return len(self.items)
 
-    def set_pending_sbi(self, indices: Sequence[int]) -> None:
-        counts: Dict[int, int] = {}
-        for idx in indices:
-            key = int(idx)
-            counts[key] = counts.get(key, 0) + 1
-        self._pending_sbi_counts = counts
-
     def __getitem__(self, index: int) -> Dict[str, Any]:
+        index = int(index)
+        n_items = len(self.items)
+        force_sbi = False
+        if index >= n_items:
+            index -= n_items
+            force_sbi = True
+            if index >= n_items:
+                raise IndexError(f"index {index + n_items} out of range for {n_items} items")
         item = self.items[index]
+        if force_sbi and int(item.get("label", 0)) != 0:
+            raise ValueError(f"SBI slot points to a non-real item: {item.get('rgb_path', '')}")
         tsize = self.target_size
         rgb_path = _path_str(item.get("rgb_path", ""))
         rgb = _read_rgb(rgb_path)
         if rgb is None:
-            rgb = np.zeros((tsize, tsize, 3), dtype=np.uint8)
-        else:
-            rgb = _resize_rgb(rgb, tsize)
+            raise FileNotFoundError(f"unreadable frame: {rgb_path!r}")
+        rgb = _resize_rgb(rgb, tsize)
         label = int(item.get("label", 0))
         manipulation = str(item.get("manipulation", "real"))
         dataset_name = str(item.get("dataset", ""))
@@ -531,16 +532,12 @@ class UnifiedForensicsDatasetV3(Dataset):
             if label == 0:
                 do_sbi = False
                 if self.sbi_mode != "none":
-                    idx_key = int(index)
-                    pending_count = self._pending_sbi_counts.get(idx_key, 0)
-                    if pending_count > 0:
+                    if force_sbi:
                         do_sbi = True
-                        if pending_count == 1:
-                            self._pending_sbi_counts.pop(idx_key, None)
-                        else:
-                            self._pending_sbi_counts[idx_key] = pending_count - 1
                     elif self.sbi_prob > 0.0 and random.random() < self.sbi_prob:
                         do_sbi = True
+                elif force_sbi:
+                    raise ValueError("SBI slot requested while sbi_mode='none'")
                 if do_sbi:
                     rgb, mask = generate_sbi_pair(rgb, self.sbi_mode, real_on_real=False)
                     label = 1
@@ -629,22 +626,23 @@ class BalancedBatchSamplerV3(Sampler):
             else:
                 key = (str(item.get("dataset", "")), str(item.get("manipulation", "fake")))
                 fake_pools.setdefault(key, []).append(idx)
-        rng = random.Random(self.seed)
+        self.rng = random.Random(self.seed)
         self.real_pool = list(real_indices)
-        rng.shuffle(self.real_pool)
+        self.rng.shuffle(self.real_pool)
         self.sbi_pool = list(real_indices)
-        rng.shuffle(self.sbi_pool)
+        self.rng.shuffle(self.sbi_pool)
         self.fake_pool_keys = sorted(fake_pools.keys())
         self.fake_pools: Dict[Tuple[str, str], List[int]] = {}
         for key in self.fake_pool_keys:
             pool = list(fake_pools[key])
-            rng.shuffle(pool)
+            self.rng.shuffle(pool)
             self.fake_pools[key] = pool
         self.real_cursor = 0
         self.sbi_cursor = 0
         self.fake_pool_cursor = 0
         self.fake_pointers: Dict[Tuple[str, str], int] = {key: 0 for key in self.fake_pool_keys}
-        self.last_sbi_indices: List[int] = []
+        self.sbi_offset = len(self.items)
+        self.last_composition: Dict[str, int] = {"real": 0, "sbi": 0, "fake": 0}
 
     def _sbi_count(self) -> int:
         if self.sbi_mode == "none":
@@ -654,18 +652,22 @@ class BalancedBatchSamplerV3(Sampler):
             count = self.half_b
         return min(self.half_b, count)
 
+    def _draw(self, pool: List[int], cursor: int) -> Tuple[int, int]:
+        pos = cursor % len(pool)
+        if cursor > 0 and pos == 0:
+            self.rng.shuffle(pool)
+        return pool[pos], cursor + 1
+
     def _next_real(self) -> Optional[int]:
         if not self.real_pool:
             return None
-        idx = self.real_pool[self.real_cursor % len(self.real_pool)]
-        self.real_cursor += 1
+        idx, self.real_cursor = self._draw(self.real_pool, self.real_cursor)
         return idx
 
     def _next_sbi(self) -> Optional[int]:
         if not self.sbi_pool:
             return None
-        idx = self.sbi_pool[self.sbi_cursor % len(self.sbi_pool)]
-        self.sbi_cursor += 1
+        idx, self.sbi_cursor = self._draw(self.sbi_pool, self.sbi_cursor)
         return idx
 
     def _next_fake(self) -> Optional[int]:
@@ -676,9 +678,7 @@ class BalancedBatchSamplerV3(Sampler):
         pool = self.fake_pools[key]
         if not pool:
             return None
-        ptr = self.fake_pointers.get(key, 0)
-        idx = pool[ptr % len(pool)]
-        self.fake_pointers[key] = ptr + 1
+        idx, self.fake_pointers[key] = self._draw(pool, self.fake_pointers.get(key, 0))
         return idx
 
     def __iter__(self) -> Iterator[List[int]]:
@@ -698,7 +698,7 @@ class BalancedBatchSamplerV3(Sampler):
                 idx = self._next_sbi()
                 if idx is None:
                     break
-                sbi_part.append(idx)
+                sbi_part.append(idx + self.sbi_offset)
             n_fake = self.half_b - len(sbi_part)
             fake_part = []
             for _ in range(n_fake):
@@ -709,9 +709,7 @@ class BalancedBatchSamplerV3(Sampler):
             batch = real_part + sbi_part + fake_part
             if len(batch) < self.batch_size:
                 continue
-            self.last_sbi_indices = list(sbi_part)
-            if self.dataset is not None and hasattr(self.dataset, "set_pending_sbi"):
-                self.dataset.set_pending_sbi(sbi_part)
+            self.last_composition = {"real": len(real_part), "sbi": len(sbi_part), "fake": len(fake_part)}
             yield batch
 
     def __len__(self) -> int:
@@ -1976,6 +1974,8 @@ class SyntheticSmokeDatasetV3(Dataset):
         idx = int(index)
         if idx < 0:
             idx += self.num_samples
+        if self.num_samples <= idx < 2 * self.num_samples:
+            idx -= self.num_samples
         if idx < 0 or idx >= self.num_samples:
             raise IndexError(idx)
         rng = np.random.default_rng(self.seed + idx * 1009)

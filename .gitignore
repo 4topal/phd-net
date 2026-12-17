@@ -29,6 +29,7 @@ checkpoints/
 *.safetensors
 models/*.onnx
 !models/face_detection_yunet_2023mar.onnx
+models/torch_cache/
 
 # Environment and IDE
 .env

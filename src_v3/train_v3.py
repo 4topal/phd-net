@@ -1508,6 +1508,8 @@ def _train_one_epoch(epoch: int, stage: int, model: Any, ema: Optional[ModelEMAV
     skipped = 0
     seen = 0
     grad_acc: Dict[str, List[float]] = {"backbone": [], "freq": [], "dfsc": [], "cls": [], "loc": []}
+    composition = {"real": 0, "sbi": 0, "fake": 0}
+    nonfinite = 0
     last_lr: Optional[float] = None
     if optimizer.param_groups:
         last_lr = float(optimizer.param_groups[0].get("lr", 0.0))
@@ -1515,11 +1517,15 @@ def _train_one_epoch(epoch: int, stage: int, model: Any, ema: Optional[ModelEMAV
     for batch in tqdm(loader, desc=desc, dynamic_ncols=True, leave=False):
         try:
             parsed = _parse_batch(batch, device)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError) as error:
+            if not args.smoke_test:
+                raise RuntimeError(f"unparseable training batch in stage {stage} epoch {epoch}") from error
             skipped += 1
             continue
         images = _prep_images(parsed["images"], device)
         if images is None:
+            if not args.smoke_test:
+                raise RuntimeError(f"training batch without images in stage {stage} epoch {epoch}")
             skipped += 1
             continue
         labels = parsed["labels"].to(device, non_blocking=True).float().reshape(-1)
@@ -1532,13 +1538,20 @@ def _train_one_epoch(epoch: int, stage: int, model: Any, ema: Optional[ModelEMAV
         is_sbi = parsed["is_sbi"]
         if torch.is_tensor(is_sbi):
             is_sbi = is_sbi.to(device, non_blocking=True)
+            sbi_flags = is_sbi.detach().reshape(-1).bool().cpu()
+        else:
+            sbi_flags = torch.zeros(labels.numel(), dtype=torch.bool)
+        label_flags = labels.detach().cpu() > 0.5
+        composition["real"] += int((~label_flags).sum().item())
+        composition["sbi"] += int((label_flags & sbi_flags).sum().item())
+        composition["fake"] += int((label_flags & ~sbi_flags).sum().item())
         amp_enabled = device.type == "cuda" and _AMP_BF16
         with _autocast(device.type, torch.bfloat16, amp_enabled):
             outputs = _forward_model(model, images, loc_only=loc_only)
             total, loss_dict = _criterion_call(criterion, outputs, labels, masks=masks, has_mask=has_mask, is_sbi=is_sbi, ccm_scale=ccm_scale, loc_only=loc_only, model=model, classifier=getattr(model, "classify_from_pooled", getattr(model, "classifier", None)), allow_bce_fallback=allow_bce_fallback)
         if total is None or not torch.isfinite(total):
             optimizer.zero_grad(set_to_none=True)
-            skipped += 1
+            nonfinite += 1
             continue
         optimizer.zero_grad(set_to_none=True)
         total.backward()
@@ -1583,6 +1596,8 @@ def _train_one_epoch(epoch: int, stage: int, model: Any, ema: Optional[ModelEMAV
         "samples_per_sec": seen / epoch_sec,
         "peak_vram_mib": peak_vram,
         "skipped_batches": skipped,
+        "nonfinite_batches": nonfinite,
+        "batch_composition": {key: (value / max(total_batches + nonfinite, 1)) for key, value in composition.items()},
         "global_step": global_step,
         "last_lr": last_lr,
     }
@@ -1785,6 +1800,7 @@ def _build_unified_dataset(args: Any, records: Any, split_name: str, is_train: b
         "attacks": manips,
         "exclude_manipulations": _excluded_list(args),
         "sbi_mode": args.sbi_mode,
+        "sbi_prob": 0.0,
         "include_nt_mask": bool(args.include_nt_mask),
         "use_nt_masks": bool(args.include_nt_mask),
         "nt_masks": bool(args.include_nt_mask),
@@ -1867,29 +1883,30 @@ def _build_smoke_dataset(args: Any, processed_root: Path, split_name: str, is_tr
     return _adaptive_call(SyntheticSmokeDatasetV3, pool=pool, required_fill=required_fill, ladders=[(), (split_name,), (n,), (256, n)], owner="SyntheticSmokeDatasetV3")
 
 
-def _make_train_loader(train_ds: Any, args: Any, device: torch.device) -> DataLoader:
-    sampler = None
-    try:
-        sampler = _adaptive_call(BalancedBatchSamplerV3, args=(train_ds, args.batch_size), pool={"dataset": train_ds, "data_source": train_ds, "batch_size": args.batch_size, "shuffle": True, "seed": args.seed, "num_batches": None, "drop_last": True, "max_batches": None, "world_size": 1, "rank": 0}, ladders=[(train_ds, args.batch_size)], owner="BalancedBatchSamplerV3")
-    except Exception as error:
-        print(f"balanced sampler unavailable ({error}), falling back to shuffled loader")
-        sampler = None
-    common: Dict[str, Any] = {"num_workers": args.num_workers, "pin_memory": device.type == "cuda", "persistent_workers": False}
+def _seed_worker(worker_id: int) -> None:
+    worker_seed = torch.initial_seed() % (2 ** 32)
+    np.random.seed(worker_seed)
+    random.seed(worker_seed)
+
+
+def _loader_common(args: Any, device: torch.device, offset: int) -> Dict[str, Any]:
+    generator = torch.Generator()
+    generator.manual_seed(int(args.seed) + offset)
+    common: Dict[str, Any] = {"num_workers": args.num_workers, "pin_memory": device.type == "cuda", "persistent_workers": False, "worker_init_fn": _seed_worker, "generator": generator}
     if args.num_workers > 0:
         common["prefetch_factor"] = args.prefetch_factor
-    if sampler is not None:
-        try:
-            return DataLoader(train_ds, batch_sampler=sampler, **common)
-        except Exception as error:
-            print(f"batch sampler loader failed ({error}), falling back to shuffled loader")
-    return DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, drop_last=False, **common)
+    return common
+
+
+def _make_train_loader(train_ds: Any, args: Any, device: torch.device) -> DataLoader:
+    sampler = BalancedBatchSamplerV3(train_ds, batch_size=args.batch_size, sbi_mode=args.sbi_mode, seed=args.seed)
+    if len(sampler) <= 0:
+        raise RuntimeError("balanced batch sampler produced no batches (no real training items?)")
+    return DataLoader(train_ds, batch_sampler=sampler, **_loader_common(args, device, 0))
 
 
 def _make_val_loader(val_ds: Any, args: Any, device: torch.device) -> DataLoader:
-    common: Dict[str, Any] = {"num_workers": args.num_workers, "pin_memory": device.type == "cuda", "persistent_workers": False}
-    if args.num_workers > 0:
-        common["prefetch_factor"] = args.prefetch_factor
-    return DataLoader(val_ds, batch_size=args.batch_size, shuffle=False, drop_last=False, **common)
+    return DataLoader(val_ds, batch_size=args.batch_size, shuffle=False, drop_last=False, **_loader_common(args, device, 1))
 
 
 def _loader_steps(loader: Any, dataset: Any, batch_size: int) -> int:
@@ -1979,7 +1996,43 @@ def _build_model(args: Any, device: torch.device) -> Any:
     return model.to(device)
 
 
-def collect_run_manifest(args: Any, model: Any, splits: Any) -> Dict[str, Any]:
+def _git_commit() -> Optional[str]:
+    git_dir = PROJECT_ROOT / ".git"
+    try:
+        head = (git_dir / "HEAD").read_text(encoding="utf-8").strip()
+        if not head.startswith("ref:"):
+            return head
+        ref = head.split(" ", 1)[1].strip()
+        ref_file = git_dir / ref
+        if ref_file.is_file():
+            return ref_file.read_text(encoding="utf-8").strip()
+        packed = git_dir / "packed-refs"
+        if packed.is_file():
+            for line in packed.read_text(encoding="utf-8").splitlines():
+                parts = line.strip().split(" ")
+                if len(parts) == 2 and parts[1] == ref:
+                    return parts[0]
+    except OSError:
+        return None
+    return None
+
+
+def _processed_manifest_summary(processed_root: Path) -> Optional[Dict[str, Any]]:
+    path = Path(processed_root) / "manifest_ffpp_v3.json"
+    if not path.is_file():
+        return None
+    raw = path.read_bytes()
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except ValueError:
+        return {"path": str(path), "sha256": hashlib.sha256(raw).hexdigest(), "metadata": None}
+    meta = data.get("metadata") if isinstance(data, dict) else None
+    keys = ("detector", "detector_backend", "detector_requested", "score_threshold", "frames_per_video", "img_save_size", "crop_scale", "generated_at", "videos_failed", "videos_no_face", "faces_saved", "masks_saved")
+    summary = {k: meta.get(k) for k in keys} if isinstance(meta, dict) else None
+    return {"path": str(path), "sha256": hashlib.sha256(raw).hexdigest(), "metadata": summary}
+
+
+def collect_run_manifest(args: Any, model: Any, splits: Any, processed_root: Optional[Path] = None) -> Dict[str, Any]:
     total_params = int(sum(p.numel() for p in model.parameters()))
     trainable_params = int(sum(p.numel() for p in model.parameters() if p.requires_grad))
     if splits is None:
@@ -1997,6 +2050,8 @@ def collect_run_manifest(args: Any, model: Any, splits: Any) -> Dict[str, Any]:
         "split_source": split_source,
         "split_hash": split_hash,
         "args": dict(vars(args)),
+        "git_commit": _git_commit(),
+        "processed_manifest": _processed_manifest_summary(processed_root) if processed_root is not None else None,
         "total_params": total_params,
         "trainable_params": trainable_params,
     }
@@ -2117,6 +2172,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--label_smoothing", type=float, default=0.05)
     parser.add_argument("--epochs", type=int, default=20)
     parser.add_argument("--min_epochs", type=int, default=12)
+    parser.add_argument("--warmup_epochs", type=int, default=2)
     parser.add_argument("--early_stop_patience", type=int, default=8)
     parser.add_argument("--stage2_loc_epochs", type=int, default=6)
     parser.add_argument("--stage2_lr", type=float, default=3e-4)
@@ -2132,6 +2188,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--device", type=str, default="auto")
     parser.add_argument("--no_pretrained", action="store_true")
     parser.add_argument("--smoke_test", action="store_true")
+    parser.add_argument("--allow_any_detector", action="store_true")
     args = parser.parse_args()
     if args.smoke_test:
         args.epochs = 2
@@ -2185,6 +2242,8 @@ def main() -> None:
             val_records = _try_load_items(args, processed_root, splits, "val", val_manips)
         train_ds = _build_unified_dataset(args, train_records, "train", True, processed_root, train_manips, splits)
         val_ds = _build_unified_dataset(args, val_records, "val", False, processed_root, val_manips, splits)
+        if getattr(train_ds, "sbi_mode", None) != args.sbi_mode or float(getattr(train_ds, "sbi_prob", -1.0)) != 0.0:
+            raise RuntimeError(f"train dataset built with sbi_mode={getattr(train_ds, 'sbi_mode', None)} sbi_prob={getattr(train_ds, 'sbi_prob', None)}; expected sbi_mode={args.sbi_mode} sbi_prob=0.0")
     train_loader = _make_train_loader(train_ds, args, device)
     val_loader = _make_val_loader(val_ds, args, device)
     for ds_name, ds in (("train", train_ds), ("val", val_ds)):
@@ -2193,8 +2252,13 @@ def main() -> None:
         except Exception:
             print(f"{ds_name} dataset size: unknown")
     model = _build_model(args, device)
-    manifest = collect_run_manifest(args, model, splits)
+    manifest = collect_run_manifest(args, model, splits, None if args.smoke_test else processed_root)
     split_hash = manifest["split_hash"]
+    if not args.smoke_test and not args.allow_any_detector:
+        pm = manifest.get("processed_manifest") or {}
+        backend = (pm.get("metadata") or {}).get("detector_backend")
+        if backend != "retinaface_pytorch":
+            raise RuntimeError(f"protocol requires faces extracted with retinaface_pytorch, found {backend!r} in {pm.get('path')}; pass --allow_any_detector to override")
     print(f"model: {args.model} ablation: {args.ablation} total_params: {manifest['total_params']} trainable_params: {manifest['trainable_params']}")
     print(f"split source: {manifest['split_source']} split hash: {split_hash}")
     criterion = _make_criterion(args, device)
@@ -2202,7 +2266,7 @@ def main() -> None:
     ema = ModelEMAV3(model, decay=0.999, only_trainable=False)
     grad_groups = _grad_group_modules(model)
     steps_per_epoch = _loader_steps(train_loader, train_ds, args.batch_size)
-    warmup_steps = steps_per_epoch
+    warmup_steps = steps_per_epoch * max(int(args.warmup_epochs), 0)
     total_steps = steps_per_epoch * max(args.epochs, 1)
     history: Dict[str, Any] = {"manifest": manifest, "stage1": [], "stage2": [], "best": {}, "stage2_info": {}}
     start_epoch = 0
@@ -2236,6 +2300,15 @@ def main() -> None:
         best_monitor = _finite_or_neg_inf(payload.get("best_val_video_auc"))
         best_dice = _finite_or_neg_inf(payload.get("best_val_pix_dice"))
         best_forensic = _finite_or_neg_inf(payload.get("best_forensic_score"))
+        best_cls_path = run_dir / "best_cls.pt"
+        if best_cls_path.exists():
+            best_payload = _torch_load(best_cls_path)
+            best_thresholds = best_payload.get("val_thresholds")
+            best_temperature = best_payload.get("val_temperature")
+            del best_payload
+        if (run_dir / "stage1_complete.json").exists():
+            start_epoch = args.epochs
+            print("stage 1 already complete for this run, resuming at stage 2")
         print(f"resumed from {resume_path} starting at epoch {start_epoch}")
         history_path = run_dir / "train_history.json"
         if history_path.exists():
@@ -2274,6 +2347,8 @@ def main() -> None:
                 "train_loss": stats["loss_mean"],
                 "train_samples": stats["samples"],
                 "train_skipped_batches": stats["skipped_batches"],
+                "train_nonfinite_batches": stats["nonfinite_batches"],
+                "batch_composition": stats["batch_composition"],
                 "ccm_scale": ccm_scale,
                 "losses": stats["losses"],
                 "telemetry": telemetry,
@@ -2298,10 +2373,15 @@ def main() -> None:
                 best_forensic = forensic
                 _save_checkpoint(run_dir / "best_forensic.pt", model, ema, optimizer, epoch, args, args.ablation, val["thresholds"], val["temperature"], best_monitor, split_hash, 1, best_dice, best_forensic, use_ema_weights=True)
             _save_checkpoint(run_dir / "latest.pt", model, ema, optimizer, epoch, args, args.ablation, val["thresholds"], val["temperature"], best_monitor, split_hash, 1, best_dice, best_forensic)
+            comp = stats["batch_composition"]
+            print(f"[stage 1 epoch {epoch}] batch real/sbi/fake={_fmt(comp.get('real'), '.1f')}/{_fmt(comp.get('sbi'), '.1f')}/{_fmt(comp.get('fake'), '.1f')} nonfinite={stats['nonfinite_batches']}")
             print(f"[stage 1 epoch {epoch}] loss={_fmt(record['train_loss'])} val_video_auc={_fmt(monitor)} val_frame_auc={_fmt(val['frame'].get('auc'))} pix_dice={_fmt(pix_dice)} forensic={_fmt(forensic)} lr={_fmt(record['lr'], '.2e')} sec={_fmt(stats['epoch_sec'], '.1f')}")
             if (epoch + 1) >= args.min_epochs and since_best >= args.early_stop_patience:
                 print(f"early stopping after epoch {epoch} (no val improvement for {since_best} epochs)")
                 break
+        if not (run_dir / "stage1_complete.json").exists():
+            with open(run_dir / "stage1_complete.json", "w", encoding="utf-8") as handle:
+                json.dump({"best_val_video_auc": _safe_float(best_monitor), "epochs_run": len(history["stage1"]), "finished_at": datetime.now().isoformat(timespec="seconds")}, handle, indent=2)
         head = getattr(model, "localization_head", None)
         if args.stage2_loc_epochs <= 0:
             stage2_info["skipped"] = True

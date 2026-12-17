@@ -9,4 +9,9 @@ WORKDIR /workspace
 COPY requirements.txt /tmp/requirements.txt
 RUN python3 -m pip install --no-cache-dir -r /tmp/requirements.txt
 
+RUN python3 -m pip install --no-cache-dir --no-deps retinaface_pytorch==0.0.8 \
+ && python3 -m pip install --no-cache-dir "albumentations>=1.3,<2"
+
+ENV TORCH_HOME=/workspace/models/torch_cache
+
 CMD ["python3", "--version"]

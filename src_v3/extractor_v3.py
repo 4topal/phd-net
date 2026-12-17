@@ -497,6 +497,7 @@ class RetinaFaceDetectorV3:
         score_threshold: float = 0.50,
         nms_threshold: float = 0.40,
         input_size: Tuple[int, int] = (640, 640),
+        backend: str = "retinaface_pytorch",
     ) -> None:
         self.score_threshold = float(score_threshold)
         self.nms_threshold = float(nms_threshold)
@@ -510,10 +511,21 @@ class RetinaFaceDetectorV3:
         self._session_input_name = None
         self._priors = None
         self._use_kps = False
+        self._torch_model = None
         failures: List[str] = []
+        requested = str(backend).strip().lower()
+        if requested not in ("retinaface_pytorch", "auto"):
+            raise ValueError(f"unknown retinaface backend {backend!r}; expected retinaface_pytorch or auto")
+        torch_model = self._try_retinaface_pytorch(failures)
+        if torch_model is not None:
+            self._backend = "retinaface_pytorch"
+            self._torch_model = torch_model
+            return
+        if requested == "retinaface_pytorch":
+            raise RuntimeError("retinaface_pytorch backend unavailable: " + " | ".join(failures))
         package_face = self._try_package(failures)
         if package_face is not None:
-            self._backend = "retinaface_pytorch"
+            self._backend = "retina_face_tf"
             self._package = package_face
             return
         insightface_app = self._try_insightface(failures)
@@ -525,6 +537,45 @@ class RetinaFaceDetectorV3:
             self._backend = "onnx"
             return
         raise RuntimeError("no usable retinaface backend: " + " | ".join(failures))
+
+    def _try_retinaface_pytorch(self, failures: List[str]) -> Optional[Any]:
+        try:
+            import torch
+            from retinaface.pre_trained_models import get_model
+        except Exception as exc:
+            failures.append(f"retinaface_pytorch import failed: {exc}")
+            return None
+        try:
+            device = "cuda" if torch.cuda.is_available() else "cpu"
+            model = get_model("resnet50_2020-07-20", max_size=max(self.input_size), device=device)
+            model.eval()
+            return model
+        except Exception as exc:
+            failures.append(f"retinaface_pytorch resnet50_2020-07-20 weights unavailable: {exc}")
+            return None
+
+    def _detect_retinaface_pytorch(self, frame_bgr: np.ndarray) -> List[FaceDetection]:
+        rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+        response = self._torch_model.predict_jsons(rgb, confidence_threshold=self.score_threshold, nms_threshold=self.nms_threshold)
+        results = []
+        for face in response or []:
+            bbox = face.get("bbox") or []
+            if len(bbox) < 4:
+                continue
+            score = float(face.get("score", 0.0))
+            if score < self.score_threshold:
+                continue
+            x1, y1, x2, y2 = (float(v) for v in bbox[:4])
+            width = x2 - x1
+            height = y2 - y1
+            if width <= 2.0 or height <= 2.0:
+                continue
+            kps = None
+            landmarks = face.get("landmarks") or []
+            if len(landmarks) == 5:
+                kps = np.asarray(landmarks, dtype=np.float32).reshape(5, 2)
+            results.append(((x1, y1, width, height), score, kps))
+        return results
 
     def _try_package(self, failures: List[str]) -> Optional[Any]:
         try:
@@ -587,6 +638,8 @@ class RetinaFaceDetectorV3:
         if self._backend == "insightface":
             return self._detect_insightface(self._insightface_app, frame_bgr)
         if self._backend == "retinaface_pytorch":
+            return self._detect_retinaface_pytorch(frame_bgr)
+        if self._backend == "retina_face_tf":
             return self._detect_package(self._package, frame_bgr)
         raise RuntimeError("retinaface backend is not initialised")
 
@@ -777,6 +830,7 @@ def create_detector(
     model_path: Optional[Union[str, Path]] = None,
     score_threshold: float = 0.50,
     allow_fallback: bool = False,
+    retinaface_backend: str = "retinaface_pytorch",
 ) -> Any:
     canonical = _DETECTOR_ALIASES.get(str(detector_name).strip().lower(), str(detector_name).strip().lower())
     if canonical == "scrfd":
@@ -785,7 +839,7 @@ def create_detector(
         return YuNetDetectorV3(model_path=model_path, score_threshold=score_threshold)
     if canonical == "retinaface":
         try:
-            return RetinaFaceDetectorV3(model_path=model_path, score_threshold=score_threshold)
+            return RetinaFaceDetectorV3(model_path=model_path, score_threshold=score_threshold, backend=retinaface_backend)
         except Exception as exc:
             if allow_fallback:
                 logger.warning("retinaface unavailable (%s); falling back to the scrfd detector", exc)
@@ -1192,6 +1246,9 @@ def _process_jobs(
     metadata: Dict[str, Any] = {
         "dataset": dataset_name,
         "detector": ctx["detector_name"],
+        "detector_backend": ctx.get("detector_backend"),
+        "detector_requested": ctx.get("detector_requested"),
+        "score_threshold": float(getattr(ctx["detector"], "score_threshold", float("nan"))),
         "frames_per_video": int(ctx["num_frames"]),
         "img_save_size": [int(ctx["out_size"][0]), int(ctx["out_size"][1])],
         "crop_scale": float(ctx["crop_scale"]),
@@ -1530,6 +1587,7 @@ def run_extraction_v3(
     allow_fallback: bool = False,
     overwrite: bool = False,
     detector: Optional[Any] = None,
+    retinaface_backend: str = "retinaface_pytorch",
 ) -> Dict[str, Any]:
     dataset_mode = str(dataset_mode).strip().lower()
     if dataset_mode not in {"ffpp", "faceshifter", "dfd", "celebdf", "ffiw10k", "all"}:
@@ -1541,11 +1599,15 @@ def run_extraction_v3(
     out_dir.mkdir(parents=True, exist_ok=True)
     active_detector = detector
     if active_detector is None:
-        active_detector = create_detector(detector_name, model_path=model_path, score_threshold=score_threshold, allow_fallback=allow_fallback)
+        active_detector = create_detector(detector_name, model_path=model_path, score_threshold=score_threshold, allow_fallback=allow_fallback, retinaface_backend=retinaface_backend)
     detector_label = str(getattr(active_detector, "name", str(detector_name).strip().lower()))
+    detector_backend = getattr(active_detector, "_backend", None)
+    logger.info("detector %s (backend=%s, requested=%s)", detector_label, detector_backend, detector_name)
     ctx: Dict[str, Any] = {
         "detector": active_detector,
         "detector_name": detector_label,
+        "detector_backend": detector_backend,
+        "detector_requested": str(detector_name),
         "num_frames": num_frames,
         "out_size": (size, size),
         "crop_scale": scale,
@@ -1629,6 +1691,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--celebdf_root", default=None)
     parser.add_argument("--ffiw_root", default=None)
     parser.add_argument("--allow_fallback", action="store_true")
+    parser.add_argument("--retinaface_backend", default="retinaface_pytorch", choices=["retinaface_pytorch", "auto"])
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--smoke_test", action="store_true")
     return parser
@@ -1656,6 +1719,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         ffiw_root=args.ffiw_root,
         allow_fallback=args.allow_fallback,
         overwrite=args.overwrite,
+        retinaface_backend=args.retinaface_backend,
     )
     for dataset_name in results:
         summary = results[dataset_name]
