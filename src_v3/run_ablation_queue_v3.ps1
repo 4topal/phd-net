@@ -15,6 +15,7 @@ function Write-QueueLog {
     param([string]$Message)
     $line = "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] $Message"
     Write-Host $line
+    if ($DryRun) { return }
     Add-Content -LiteralPath $LogFile -Value $line -Encoding UTF8
 }
 
