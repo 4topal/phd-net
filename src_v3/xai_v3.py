@@ -3,6 +3,7 @@ import copy
 import json
 import math
 import os
+import random
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -1177,41 +1178,58 @@ def _smoke_samples(n, seed, processed_root):
     return out
 
 
-def _load_real_samples(processed_root, max_samples, seed, device):
+XAI_GROUPS = ("real", "Deepfakes", "Face2Face", "FaceSwap", "NeuralTextures")
+
+
+def _load_real_samples(processed_root, samples_per_group, seed, device):
+    """Seeded sample of FF++ c23 test frames: `samples_per_group` videos per group (real and the
+    four manipulations), one random frame per video. Raises instead of falling back to synthetic
+    images, and keeps real faces' empty masks (no pseudo ground truth)."""
     root = processed_root or get_processed_v3_root()
-    items = []
-    for fn in (load_ffpp_v3_items, load_faceshifter_v3_items, load_dfd_v3_items, load_celebdf_v3_items, load_dolos_items):
-        for call in (lambda f=fn: f(root), lambda f=fn: f(processed_root=root), lambda f=fn: f()):
-            try:
-                val = call()
-                if val:
-                    items.extend(list(val))
-                break
-            except Exception:
-                continue
-    ds = None
-    builders = [
-        lambda: UnifiedForensicsDatasetV3(items, root),
-        lambda: UnifiedForensicsDatasetV3(items=items, processed_root=root),
-        lambda: UnifiedForensicsDatasetV3(items, processed_root=root),
-        lambda: UnifiedForensicsDatasetV3(items),
-    ]
-    for fn in builders:
-        try:
-            ds = fn()
-            break
-        except Exception:
-            continue
+    items, meta = load_ffpp_v3_items(split="test", compressions=("c23",), processed_root=root)
+    if not items:
+        raise RuntimeError(f"XAI: no FF++ c23 test frames loaded ({meta.get('reason', meta)})")
+    by_group = {}
+    for item in items:
+        group = "real" if int(item.get("label", 0)) == 0 else str(item.get("manipulation", ""))
+        by_group.setdefault(group, {}).setdefault(str(item.get("video_id", "")), []).append(item)
+    rng = random.Random(int(seed))
+    chosen = []
+    for group in XAI_GROUPS:
+        videos = by_group.get(group)
+        if not videos:
+            raise RuntimeError(f"XAI: no FF++ c23 test frames for group {group!r}")
+        video_ids = sorted(videos)
+        rng.shuffle(video_ids)
+        for video_id in video_ids[: int(samples_per_group)]:
+            frames = sorted(videos[video_id], key=lambda it: int(it.get("frame_index", 0)))
+            chosen.append((group, rng.choice(frames)))
+    ds = UnifiedForensicsDatasetV3(
+        items=[item for _, item in chosen],
+        target_size=224,
+        is_train=False,
+        sbi_mode="none",
+        sbi_prob=0.0,
+        include_nt_mask=True,
+    )
     out = []
-    if ds is not None:
-        try:
-            count = min(int(max_samples), len(ds))
-            for i in range(count):
-                out.append(_normalize_sample(ds[i], seed, i))
-        except Exception:
-            out = []
-    if not out:
-        out = [_synthetic_sample(seed, i) for i in range(max(1, min(int(max_samples), 2)))]
+    for i, (group, item) in enumerate(chosen):
+        sample = ds[i]
+        mask = sample["mask"].detach().cpu().numpy().astype(np.float32).squeeze()
+        out.append({
+            "rgb": _rgb_hwc(sample["rgb"]),
+            "mask": (mask > 0.5).astype(np.float32),
+            "meta": {
+                "group": group,
+                "label": int(sample["label"]),
+                "manipulation": str(sample["manipulation"]),
+                "video_id": str(sample["video_id"]),
+                "frame_index": int(sample["frame_index"]),
+                "rgb_path": str(sample["rgb_path"]),
+                "has_mask": bool(sample["has_mask"]) and float(mask.sum()) > 0,
+            },
+        })
+    print(f"XAI: {len(out)} FF++ c23 test frames ({int(samples_per_group)} videos x {len(XAI_GROUPS)} groups)")
     return out
 
 
@@ -1332,6 +1350,7 @@ def _run_suite(model, samples, device, out_dir, title_prefix, smoke=False):
         cards.append(card)
         entry = {
             "index": idx,
+            "meta": sample.get("meta"),
             "multi_cam_phda": {
                 "ecs_methods": cam_out["ecs_methods"],
                 "spatial_share": cam_out["spatial_share"],

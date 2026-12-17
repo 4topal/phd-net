@@ -507,6 +507,17 @@ def save_figure(fig, out_dir, stem, formats):
     return paths
 
 
+def _pred_video_keys(pred, n):
+    """Video keys for aggregation. evaluate_v3 writes "<manipulation>/<compression>/<id>"; for older
+    npz files with bare ids, rebuild that key so the four FF++ fakes of one source pair stay apart."""
+    ids = [str(v) for v in np.asarray(pred["video_ids"]).reshape(-1)[:n]]
+    if "raw_video_ids" in pred or "manipulations" not in pred:
+        return ids
+    manips = [str(m) for m in np.asarray(pred["manipulations"]).reshape(-1)[:n]]
+    comps = [str(c) for c in np.asarray(pred["compressions"]).reshape(-1)[:n]] if "compressions" in pred else [""] * len(ids)
+    return ["/".join(part for part in (m, c, v) if part) for m, c, v in zip(manips, comps, ids)]
+
+
 def _video_level(labels, probs, video_ids):
     labels = np.asarray(labels, dtype=float).reshape(-1)
     probs = np.asarray(probs, dtype=float).reshape(-1)
@@ -575,8 +586,8 @@ def run_pairwise_stat_tests(eval_runs, baseline_name="Baseline_ResNet", n_bootst
             p1 = np.asarray(bpred["probs"][:n], dtype=float)
             p2 = np.asarray(pred["probs"][:n], dtype=float)
             if "video_ids" in pred and "video_ids" in bpred:
-                vlab, vp1, _ = _video_level(pred["labels"][:n], bpred["probs"][:n], bpred["video_ids"][:n])
-                _, vp2, _ = _video_level(pred["labels"][:n], pred["probs"][:n], pred["video_ids"][:n])
+                vlab, vp1, _ = _video_level(pred["labels"][:n], bpred["probs"][:n], _pred_video_keys(bpred, n))
+                _, vp2, _ = _video_level(pred["labels"][:n], pred["probs"][:n], _pred_video_keys(pred, n))
             else:
                 vlab, vp1, vp2 = y, p1, p2
             m = min(len(vlab), len(vp1), len(vp2))

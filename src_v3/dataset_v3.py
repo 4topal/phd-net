@@ -78,10 +78,6 @@ DF40_METHOD_CATEGORIES = {
     "EFS": ["ddim", "DiT", "MidJourney", "pixart", "RDDM", "sd2.1", "SiT", "StyleGAN2", "StyleGAN3", "StyleGANXL", "VQGAN", "whichfaceisreal"],
     "FE": ["CollabDiff", "e4e", "stargan", "starganv2", "styleclip"],
 }
-DF40_LOOKUP = {}
-for _cat_name, _cat_methods in DF40_METHOD_CATEGORIES.items():
-    for _method_name in _cat_methods:
-        DF40_LOOKUP[_method_name.lower()] = (_cat_name, _method_name)
 
 
 def _path_str(value: Any) -> str:
@@ -1311,247 +1307,98 @@ def _make_item_from_frame(
     return item
 
 
-def _iter_media_records(entries: Any) -> Iterator[Dict[str, Any]]:
-    if entries is None:
-        return
-    if isinstance(entries, str):
-        yield {"path": entries}
-        return
-    if isinstance(entries, list):
-        for el in entries:
-            if isinstance(el, str):
-                yield {"path": el}
-            elif isinstance(el, dict):
-                yield el
-        return
-    if isinstance(entries, dict):
-        record_keys = ("frames", "frame_paths", "images", "path", "rgb_path", "frame_path", "image_path", "img_path", "video_id", "video", "vid")
-        if any(key in entries for key in record_keys):
-            yield entries
-            return
-        for key, val in entries.items():
-            if isinstance(val, list):
-                for el in val:
-                    if isinstance(el, str):
-                        yield {"video_id": str(key), "frames": [el]}
-                    elif isinstance(el, dict):
-                        rec = dict(el)
-                        rec.setdefault("video_id", str(key))
-                        yield rec
-            elif isinstance(val, str):
-                yield {"video_id": str(key), "path": val}
-            elif isinstance(val, dict):
-                rec = dict(val)
-                rec.setdefault("video_id", str(key))
-                yield rec
+def _dfb_json_candidates(dfdc_root: Any, file_name: str) -> List[str]:
+    root = _path_str(dfdc_root) if dfdc_root is not None else _path_str(get_dfdc_root())
+    candidates = []
+    if root:
+        candidates.append(os.path.join(root, file_name))
+        candidates.append(os.path.join(os.path.dirname(os.path.normpath(root)), file_name))
+        candidates.append(os.path.join(root, "dfdc", file_name))
+    candidates.append(os.path.join(_path_str(PROJECT_ROOT), "datasets", "dfdc", file_name))
+    return candidates
 
 
-def _extract_frame_value(fv: Any, bases: Sequence[str], default_face_idx: int = 0) -> Tuple[str, Optional[int], int]:
-    frame_index = None
-    face_idx = default_face_idx
-    raw_path = ""
-    if isinstance(fv, dict):
-        raw_path = _pick_str(fv, FRAME_PATH_KEYS)
-        fi = _pick(fv, ("frame_index", "frame_idx", "frame_id", "index"))
-        if fi is not None:
-            try:
-                frame_index = int(fi)
-            except Exception:
-                frame_index = None
-        fc = _pick(fv, ("face_idx", "face_index", "face"))
-        if fc is not None:
-            try:
-                face_idx = int(fc)
-            except Exception:
-                face_idx = default_face_idx
-    elif isinstance(fv, str):
-        raw_path = fv
-    if not raw_path:
-        return "", frame_index, face_idx
-    resolved = _resolve_existing(raw_path, bases)
-    return resolved, frame_index, face_idx
-
-
-def _expand_record_items(
-    rec: Dict[str, Any],
+def _load_deepfakebench_split(
+    dfdc_root: Any,
+    file_name: str,
+    top_key: str,
+    class_defs: Sequence[Tuple[str, int, str]],
     dataset_name: str,
-    label: int,
-    manipulation: str,
-    compression: str,
-    base_dirs: Sequence[str],
-    video_dir_candidates: Any,
-    fallback_video_id: str = "",
-    invert_flag: bool = False,
-    mask_bases: Optional[Sequence[str]] = None,
-) -> List[Dict[str, Any]]:
+    split: str,
+    expected_videos: Optional[int],
+    max_frames_per_video: int = 32,
+) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """Read a DeepfakeBench JSON: {top_key: {class_key: {split: {video_id: {"label", "frames"}}}}}.
+
+    Frame paths are relative to the JSON's folder and use Windows separators. The same video id
+    can appear under two classes (DFDCP_FakeA and DFDCP_FakeB point at different files), so the
+    returned video_id is "<class_key>/<video_id>" to keep video-level aggregation from merging them.
+    """
+    manifest, data, err = _load_manifest_candidates(_dfb_json_candidates(dfdc_root, file_name))
+    if manifest is None:
+        return [], _missing_meta(f"{file_name} not found")
+    if err is not None:
+        return [], _missing_meta(err)
+    if not isinstance(data, dict) or top_key not in data or not isinstance(data[top_key], dict):
+        return [], _missing_meta(f"{file_name}: top-level key {top_key!r} not found")
+    top = data[top_key]
+    base = os.path.dirname(os.path.normpath(manifest))
     items: List[Dict[str, Any]] = []
-    rec = dict(rec) if isinstance(rec, dict) else {"path": str(rec)}
-    vid = _pick_str(rec, ("video_id", "video", "vid", "video_name", "sequence", "seq", "actor_id", "name", "id"))
-    if not vid:
-        vid = fallback_video_id
-    face_val = _pick(rec, ("face_idx", "face_index", "face"))
-    try:
-        face_idx = int(face_val) if face_val is not None else 0
-    except Exception:
-        face_idx = 0
-    mask_raw = _pick_str(rec, ("mask_path", "mask", "gt_mask_path"))
-    mask_resolved = ""
-    if mask_raw:
-        mask_resolved = _resolve_existing(mask_raw, list(base_dirs) + list(mask_bases or []))
-    extra_bases = list(base_dirs)
-    if vid:
-        for cand_dir in video_dir_candidates(vid):
-            if cand_dir not in extra_bases:
-                extra_bases.append(cand_dir)
-    frames_val = None
-    for key in ("frames", "frame_paths", "images"):
-        if key in rec and isinstance(rec[key], (list, tuple)):
-            frames_val = list(rec[key])
-            break
-    if frames_val:
-        for idx, fv in enumerate(frames_val):
-            path, fi, fcidx = _extract_frame_value(fv, base_dirs, face_idx)
-            if not path:
+    videos_per_class: Dict[str, int] = {}
+    missing_frames = 0
+    for class_key, label, manipulation in class_defs:
+        class_node = top.get(class_key)
+        if not isinstance(class_node, dict):
+            return [], _missing_meta(f"{file_name}: class {class_key!r} not found under {top_key!r}")
+        split_node = class_node.get(split)
+        if not isinstance(split_node, dict):
+            return [], _missing_meta(f"{file_name}: split {split!r} not found for {class_key!r}")
+        count = 0
+        for video_id, record in split_node.items():
+            if not isinstance(record, dict) or not isinstance(record.get("frames"), list):
                 continue
-            frame_mask = mask_resolved
-            if isinstance(fv, dict):
-                fm = _pick_str(fv, ("mask_path", "mask"))
-                if fm:
-                    frame_mask = _resolve_existing(fm, [os.path.dirname(path)] + extra_bases)
-            if os.path.isdir(path):
-                for j, img in enumerate(_list_images(path)):
-                    items.append(_make_item_from_frame(img, dataset_name, label, manipulation, compression, vid, j, fcidx, frame_mask, invert_flag))
-            else:
-                if fi is None:
-                    fi = idx
-                items.append(_make_item_from_frame(path, dataset_name, label, manipulation, compression, vid, fi, fcidx, frame_mask, invert_flag))
-        return items
-    direct = _pick_str(rec, FRAME_PATH_KEYS + ("video_path",))
-    single_vid = vid
-    if direct:
-        cand = _resolve_existing(direct, base_dirs)
-        lower = direct.lower()
-        if lower.endswith(IMAGE_EXTS) or os.path.isfile(cand):
-            fi = _pick(rec, ("frame_index", "frame_idx", "frame_id", "index"))
-            try:
-                fi_int = int(fi) if fi is not None else None
-            except Exception:
-                fi_int = None
-            items.append(_make_item_from_frame(cand, dataset_name, label, manipulation, compression, single_vid, fi_int, face_idx, mask_resolved, invert_flag))
-            return items
-        if os.path.isdir(cand):
-            for j, img in enumerate(_list_images(cand)):
-                items.append(_make_item_from_frame(img, dataset_name, label, manipulation, compression, single_vid, j, face_idx, mask_resolved, invert_flag))
-            return items
-        base_name = os.path.splitext(os.path.basename(direct.replace("\\", "/")))[0]
-        if not single_vid:
-            single_vid = base_name
-    if single_vid:
-        for cand_dir in video_dir_candidates(single_vid):
-            imgs = _list_images(cand_dir)
-            if imgs:
-                for j, img in enumerate(imgs):
-                    items.append(_make_item_from_frame(img, dataset_name, label, manipulation, compression, single_vid, j, face_idx, mask_resolved, invert_flag))
-                break
-    return items
+            count += 1
+            frames = list(record["frames"])
+            if max_frames_per_video and len(frames) > max_frames_per_video:
+                keep = sorted(set(int(round(float(i))) for i in np.linspace(0, len(frames) - 1, num=max_frames_per_video)))
+                frames = [frames[i] for i in keep]
+            for frame_index, rel in enumerate(frames):
+                parts = [part for part in str(rel).replace("\\", "/").split("/") if part]
+                path = os.path.normpath(os.path.join(base, *parts))
+                if not _cached_exists(path):
+                    missing_frames += 1
+                    continue
+                item = _make_item_from_frame(path, dataset_name, label, manipulation, "raw", f"{class_key}/{video_id}", frame_index, 0, "", False)
+                if item is not None:
+                    items.append(item)
+        videos_per_class[class_key] = count
+    n_videos = sum(videos_per_class.values())
+    if not items:
+        return [], _missing_meta(f"{file_name}: no readable frames for split {split!r}")
+    if expected_videos is not None and n_videos != expected_videos:
+        return [], _missing_meta(f"{file_name}: {n_videos} videos in split {split!r}, expected {expected_videos}")
+    meta = _ok_meta(
+        items,
+        manifest=manifest,
+        split=split,
+        num_videos=n_videos,
+        videos_per_class=videos_per_class,
+        missing_frames=missing_frames,
+        max_frames_per_video=max_frames_per_video,
+    )
+    return items, meta
 
 
 def load_dfdcp_items(dfdc_root: Any = None, split: str = "test") -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-    root = _path_str(dfdc_root) if dfdc_root is not None else _path_str(get_dfdc_root())
-    candidates = []
-    if root:
-        candidates.append(os.path.join(root, "DFDCP.json"))
-        candidates.append(os.path.join(os.path.dirname(os.path.normpath(root)), "DFDCP.json"))
-        candidates.append(os.path.join(root, "dfdc", "DFDCP.json"))
-    candidates.append(os.path.join(_path_str(PROJECT_ROOT), "datasets", "dfdc", "DFDCP.json"))
-    gr = _path_str(get_dfdc_root())
-    if gr:
-        candidates.append(os.path.join(gr, "DFDCP.json"))
-    manifest, data, err = _load_manifest_candidates(candidates)
-    if manifest is None:
-        return [], _missing_meta("DFDCP.json not found")
-    if err is not None:
-        return [], _missing_meta(err)
-    dfdc_base = os.path.dirname(os.path.normpath(manifest))
-    dfdcp_dir = os.path.join(dfdc_base, "DFDCP")
-    if not os.path.isdir(dfdcp_dir) and os.path.basename(dfdc_base).lower() == "dfdcp":
-        dfdcp_dir = dfdc_base
-    bases = [dfdcp_dir, dfdc_base, os.path.join(dfdc_base, "DFDCP"), root, _path_str(PROJECT_ROOT)]
-
-    def video_dirs(vid: str) -> List[str]:
-        return [
-            os.path.join(dfdcp_dir, split, "frames", vid),
-            os.path.join(dfdcp_dir, "frames", vid),
-            os.path.join(dfdcp_dir, split, vid),
-            os.path.join(dfdcp_dir, vid),
-            os.path.join(dfdc_base, "DFDCP", split, "frames", vid),
-            os.path.join(dfdc_base, "DFDCP", split, vid),
-            os.path.join(dfdc_base, "DFDCP", vid),
-            os.path.join(dfdc_base, split, "frames", vid),
-            os.path.join(dfdc_base, split, vid),
-        ]
-
-    key_defs = [("DFDCP_Real", 0, "real"), ("DFDCP_FakeA", 1, "DFDCP_FakeA"), ("DFDCP_FakeB", 1, "DFDCP_FakeB")]
-    items: List[Dict[str, Any]] = []
-    if isinstance(data, dict):
-        for key, label, manipulation in key_defs:
-            raw = data.get(key)
-            if raw is None:
-                for actual_key in data.keys():
-                    if str(actual_key).lower() == key.lower():
-                        raw = data[actual_key]
-                        break
-            for rec in _iter_media_records(raw):
-                vid = _pick_str(rec, ("video_id", "video", "vid", "video_name", "sequence", "seq", "name", "id"))
-                items.extend(_expand_record_items(rec, "dfdcp", label, manipulation, "raw", bases, video_dirs, vid))
-    items = _dedupe_items(items)
-    return items, _ok_meta(items, manifest=manifest, split=split)
+    class_defs = [("DFDCP_Real", 0, "real"), ("DFDCP_FakeA", 1, "DFDCP_FakeA"), ("DFDCP_FakeB", 1, "DFDCP_FakeB")]
+    expected = 654 if split == "test" else None
+    return _load_deepfakebench_split(dfdc_root, "DFDCP.json", "DFDCP", class_defs, "dfdcp", split, expected)
 
 
 def load_dfdc_items(dfdc_root: Any = None, split: str = "test") -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-    root = _path_str(dfdc_root) if dfdc_root is not None else _path_str(get_dfdc_root())
-    candidates = []
-    if root:
-        candidates.append(os.path.join(root, "DFDC.json"))
-        candidates.append(os.path.join(os.path.dirname(os.path.normpath(root)), "DFDC.json"))
-        candidates.append(os.path.join(root, "dfdc", "DFDC.json"))
-    candidates.append(os.path.join(_path_str(PROJECT_ROOT), "datasets", "dfdc", "DFDC.json"))
-    gr = _path_str(get_dfdc_root())
-    if gr:
-        candidates.append(os.path.join(gr, "DFDC.json"))
-    manifest, data, err = _load_manifest_candidates(candidates)
-    if manifest is None:
-        return [], _missing_meta("DFDC.json not found")
-    if err is not None:
-        return [], _missing_meta(err)
-    dfdc_base = os.path.dirname(os.path.normpath(manifest))
-    bases = [dfdc_base, os.path.join(dfdc_base, "DFDC"), os.path.join(dfdc_base, "DFDC", split), root, _path_str(PROJECT_ROOT)]
-
-    def video_dirs(vid: str) -> List[str]:
-        return [
-            os.path.join(dfdc_base, "DFDC", split, "frames", vid),
-            os.path.join(dfdc_base, "DFDC", split, vid),
-            os.path.join(dfdc_base, "DFDC", "frames", vid),
-            os.path.join(dfdc_base, "DFDC", vid),
-            os.path.join(dfdc_base, split, "frames", vid),
-            os.path.join(dfdc_base, split, vid),
-        ]
-
-    key_defs = [("DFDC_Real", 0, "real"), ("DFDC_Fake", 1, "DFDC_Fake")]
-    items: List[Dict[str, Any]] = []
-    if isinstance(data, dict):
-        for key, label, manipulation in key_defs:
-            raw = data.get(key)
-            if raw is None:
-                for actual_key in data.keys():
-                    if str(actual_key).lower() == key.lower():
-                        raw = data[actual_key]
-                        break
-            for rec in _iter_media_records(raw):
-                vid = _pick_str(rec, ("video_id", "video", "vid", "video_name", "sequence", "seq", "name", "id"))
-                items.extend(_expand_record_items(rec, "dfdc", label, manipulation, "raw", bases, video_dirs, vid))
-    items = _dedupe_items(items)
-    return items, _ok_meta(items, manifest=manifest, split=split)
+    class_defs = [("DFDC_Real", 0, "real"), ("DFDC_Fake", 1, "DFDC_Fake")]
+    expected = 4704 if split == "test" else None
+    return _load_deepfakebench_split(dfdc_root, "DFDC.json", "DFDC", class_defs, "dfdc", split, expected)
 
 
 def _find_sequences(base_dir: str) -> List[Tuple[str, List[str]]]:
@@ -1627,275 +1474,167 @@ def load_ffiw10k_items(processed_root: Any = None) -> Tuple[List[Dict[str, Any]]
     return items, _ok_meta(items, manifest=manifest, multi_face_max=True)
 
 
-def _find_df40_json_files(root: str) -> List[str]:
-    files: List[str] = []
-    if not os.path.isdir(root):
-        return files
-    try:
-        top_names = sorted(os.listdir(root))
-    except OSError:
-        return files
-    found_dir = False
-    for name in top_names:
-        full = os.path.join(root, name)
-        if os.path.isdir(full) and name.lower().startswith("dataset_json"):
-            found_dir = True
-            for dirpath, dirnames, filenames in os.walk(full):
-                for fn in sorted(filenames):
-                    lower = fn.lower()
-                    if lower.endswith(".json") and (lower.endswith("_ff.json") or "cdf" not in lower):
-                        files.append(os.path.join(dirpath, fn))
-    if not found_dir:
-        for name in top_names:
-            full = os.path.join(root, name)
-            if os.path.isfile(full) and name.lower().endswith(".json"):
-                lower = name.lower()
-                if lower.endswith("_ff.json") or "cdf" not in lower:
-                    files.append(full)
+DF40_JSON_ALIASES = {"whichfaceisreal": "whichisreal"}
+DF40_SKIP_DIRS = {"__macosx", "cdf", "cdfv2"}
+
+
+def _df40_json_files(root: str) -> Dict[str, str]:
+    files: Dict[str, str] = {}
+    for dirpath, dirnames, filenames in os.walk(root):
+        if os.path.basename(dirpath).lower() != "dataset_json":
+            continue
+        for name in filenames:
+            if name.lower().endswith(".json"):
+                files[name.lower()] = os.path.join(dirpath, name)
     return files
 
 
-def _df40_infer_method(file_path: str, entry: Dict[str, Any], group_key: str) -> Optional[Tuple[str, str]]:
-    candidates = []
-    for key in ("method", "manipulation", "manip", "model", "generator", "category"):
-        val = entry.get(key)
-        if isinstance(val, str) and val:
-            candidates.append(val)
-    if group_key:
-        candidates.append(str(group_key))
-    stem = os.path.splitext(os.path.basename(file_path))[0]
-    candidates.append(stem)
-    candidates.append(stem.replace("_ff", ""))
-    candidates.append(stem.split("_")[0])
-    for cand in candidates:
-        key = str(cand).strip().lower()
-        if key in DF40_LOOKUP:
-            return DF40_LOOKUP[key]
-    for cand in candidates:
-        key = str(cand).strip().lower()
-        for lookup_key, value in DF40_LOOKUP.items():
-            if key == lookup_key or key.startswith(lookup_key + "_") or key.endswith("_" + lookup_key):
-                return value
+def _df40_method_json(json_files: Dict[str, str], method: str) -> Optional[str]:
+    """The FF++-based test list for one method: "<method>_ff.json", else "<method>.json" (methods
+    that have no FF++ variant, e.g. CollabDiff, heygen, stargan). Aggregates (DF40_all, FSAll, ...)
+    and Celeb-DF variants are never used."""
+    base = DF40_JSON_ALIASES.get(method.lower(), method.lower())
+    for name in (f"{base}_ff.json", f"{base}.json"):
+        if name in json_files:
+            return json_files[name]
     return None
 
 
-def _df40_walk(obj: Any, split: str, context: Dict[str, Any], out: List[Tuple[Dict[str, Any], Dict[str, Any]]], depth: int = 0) -> None:
-    if depth > 10:
-        return
-    if isinstance(obj, list):
-        for el in obj:
-            if isinstance(el, dict):
-                _df40_walk(el, split, context, out, depth + 1)
-            elif isinstance(el, str):
-                out.append(({"path": el}, dict(context)))
-        return
-    if isinstance(obj, str):
-        out.append(({"path": obj}, dict(context)))
-        return
-    if not isinstance(obj, dict):
-        return
-    lower_map = {str(key).lower(): key for key in obj.keys()}
-    if "test" in lower_map and (len(obj) <= 5 or any(x in lower_map for x in ("train", "val", "validation", "training"))):
-        _df40_walk(obj[lower_map["test"]], split, context, out, depth + 1)
-        return
-    if "split" in lower_map and isinstance(obj[lower_map["split"]], (dict, list)):
-        split_obj = obj[lower_map["split"]]
-        if isinstance(split_obj, dict):
-            submap = {str(key).lower(): key for key in split_obj.keys()}
-            if split.lower() in submap:
-                _df40_walk(split_obj[submap[split.lower()]], split, context, out, depth + 1)
-            return
-        _df40_walk(split_obj, split, context, out, depth + 1)
-        return
-    rec_split = obj.get("split")
-    if rec_split is None:
-        rec_split = obj.get("set")
-    if isinstance(rec_split, str) and rec_split.strip().lower() not in ("test", "testing"):
-        return
-    if _looks_like_item(obj) or any(key in obj for key in ("frames", "frame_paths", "images")):
-        out.append((obj, dict(context)))
-        return
-    for key, val in obj.items():
-        lk = str(key).lower()
-        if lk in ("meta", "metadata", "stats", "summary", "train", "val", "validation", "training", "info"):
-            continue
-        if lk in ("test", "testing"):
-            _df40_walk(val, split, context, out, depth + 1)
-            continue
-        if isinstance(val, (list, dict)):
-            new_context = dict(context)
-            if lk not in ("items", "samples", "records", "entries", "data", "annotations", "videos", "images"):
-                new_context["_group_key"] = str(key)
-            _df40_walk(val, split, new_context, out, depth + 1)
+class _SuffixIndex:
+    """Resolves DeepfakeBench-style relative paths against a folder whose nesting differs from the
+    JSON (e.g. "StyleGAN2/ff/078/x.png" stored as "StyleGAN2/StyleGAN2/ff/078/x.png")."""
+
+    def __init__(self, base_dir: str) -> None:
+        self.by_tail: Dict[Tuple[str, str], List[str]] = {}
+        for dirpath, dirnames, filenames in os.walk(base_dir):
+            dirnames[:] = [d for d in dirnames if d.lower() not in DF40_SKIP_DIRS]
+            parent = os.path.basename(dirpath).lower()
+            for name in filenames:
+                if _is_image(name):
+                    self.by_tail.setdefault((parent, name.lower()), []).append(os.path.join(dirpath, name))
+
+    def resolve(self, rel_parts: Sequence[str]) -> Optional[str]:
+        if len(rel_parts) < 2:
+            return None
+        candidates = self.by_tail.get((rel_parts[-2].lower(), rel_parts[-1].lower()), [])
+        suffix = "/" + "/".join(rel_parts).lower()
+        matches = sorted(c for c in candidates if c.replace("\\", "/").lower().endswith(suffix))
+        return matches[0] if matches else None
 
 
 def load_df40_items(
     df40_root: Any = None,
     categories: Any = ("FS", "FR", "EFS", "FE"),
     max_methods: Optional[int] = None,
+    max_frames_per_video: int = 32,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """DF40 test split, one JSON per method (FF++-based where available).
+
+    Fakes get manipulation=<method>. Reals get manipulation="real" and a real_group: "ffpp" for the
+    shared FaceForensics++ c23 real frames, or the method name for methods with their own reals
+    (CollabDiff, heygen, ...). Fakes carry the real_group of their own JSON, so per-method AUC can
+    use the matching real set. Frames listed in a JSON but absent on disk are counted, not loaded.
+    """
     root = _path_str(df40_root) if df40_root is not None else _path_str(get_df40_root())
     if not root or not os.path.isdir(root):
         return [], _missing_meta("DF40 root not found")
-    json_files = _find_df40_json_files(root)
+    json_files = _df40_json_files(root)
     if not json_files:
-        return [], _missing_meta("no dataset_json files found under DF40 root")
+        return [], _missing_meta("no dataset_json folder found under DF40 root")
     if categories is None:
-        categories = ("FS", "FR", "EFS", "FE")
+        categories = tuple(DF40_METHOD_CATEGORIES.keys())
     if isinstance(categories, str):
         categories = (categories,)
-    requested_cats = [str(cat).upper() for cat in categories]
-    requested_set = set(requested_cats)
-    allowed_methods: List[str] = []
-    for cat, methods in DF40_METHOD_CATEGORIES.items():
-        if cat.upper() in requested_set:
-            allowed_methods.extend(methods)
-    if max_methods is not None:
-        try:
-            limit = int(max_methods)
-        except Exception:
-            limit = None
-        if limit is not None and limit >= 0:
-            allowed_methods = allowed_methods[:limit]
-    allowed_lower = {method.lower() for method in allowed_methods}
+    requested = [str(cat).upper() for cat in categories]
+    methods = [(cat, method) for cat, names in DF40_METHOD_CATEGORIES.items() if cat in requested for method in names]
+    if max_methods is not None and int(max_methods) >= 0:
+        methods = methods[: int(max_methods)]
+    top_dirs = {name.lower(): os.path.join(root, name) for name in os.listdir(root) if os.path.isdir(os.path.join(root, name))}
+    real_dir = top_dirs.get("faceforensics++_real_data_for_df40")
+    index_cache: Dict[str, _SuffixIndex] = {}
+
+    def index_for(path: Optional[str]) -> Optional[_SuffixIndex]:
+        if path is None:
+            return None
+        if path not in index_cache:
+            index_cache[path] = _SuffixIndex(path)
+        return index_cache[path]
+
     items: List[Dict[str, Any]] = []
-    methods_used = set()
-    categories_used = set()
-    parsed_files = 0
-    for json_file in json_files:
-        try:
-            data = _read_json(json_file)
-        except Exception:
+    seen_paths = set()
+    per_method: Dict[str, Dict[str, Any]] = {}
+    for category, method in methods:
+        json_path = _df40_method_json(json_files, method)
+        method_dir = top_dirs.get(method.lower()) or top_dirs.get(DF40_JSON_ALIASES.get(method.lower(), "").lower())
+        stats = {"category": category, "json": os.path.basename(json_path) if json_path else None, "real_videos": 0, "fake_videos": 0, "real_frames": 0, "fake_frames": 0, "missing_frames": 0, "real_group": None}
+        per_method[method] = stats
+        if json_path is None or method_dir is None:
+            stats["status"] = "no json" if json_path is None else "no folder"
             continue
-        parsed_files += 1
-        records: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []
-        _df40_walk(data, "test", {}, records)
-        for rec, ctx in records:
-            group_key = str(ctx.get("_group_key", ""))
-            method_info = _df40_infer_method(json_file, rec, group_key)
-            rec_label = _norm_label(rec.get("label"))
-            if rec_label is None and "is_fake" in rec:
-                rec_label = _norm_label(rec.get("is_fake"))
-            path_hint = _pick_str(rec, FRAME_PATH_KEYS + ("video_path",))
-            hint_text = (os.path.basename(json_file) + " " + group_key + " " + path_hint + " " + json_file).lower()
-            real_hint = (
-                "faceforensics++_real_data_for_df40" in hint_text
-                or "real_data" in hint_text
-                or "youtube" in hint_text
-                or "original" in hint_text
-                or ("real" in hint_text and "fake" not in hint_text)
-            )
-            label = rec_label
-            manipulation = _pick_str(rec, ("manipulation", "manip", "method", "attack", "model", "generator"))
-            category = ""
-            canonical = ""
-            if method_info is not None:
-                category, canonical = method_info
-                if canonical.lower() not in allowed_lower:
-                    continue
-                if label is None:
-                    label = 1
-                if not manipulation:
-                    manipulation = canonical
-                if label == 1:
-                    methods_used.add(canonical)
-                    categories_used.add(category)
-            else:
-                if manipulation:
-                    matched_info = DF40_LOOKUP.get(manipulation.strip().lower())
-                    if matched_info is not None:
-                        category, canonical = matched_info
-                        if canonical.lower() not in allowed_lower:
-                            continue
-                        manipulation = canonical
-                        if label is None:
-                            label = 1
-                        if label == 1:
-                            methods_used.add(canonical)
-                            categories_used.add(category)
-                    elif label is None:
-                        label = 0 if ("real" in manipulation.lower() and "fake" not in manipulation.lower()) else 1
-                elif label is None:
-                    label = 0 if real_hint else 1
-                if label == 1 and not category:
-                    if not manipulation:
-                        stem = os.path.splitext(os.path.basename(json_file))[0]
-                        manipulation = group_key if group_key and group_key.lower() not in ("test", "testing") else stem
-                    if requested_set != set(DF40_METHOD_CATEGORIES.keys()):
-                        continue
-            if label == 0:
-                if not manipulation:
-                    manipulation = "real"
-            elif not manipulation:
-                stem = os.path.splitext(os.path.basename(json_file))[0]
-                manipulation = group_key if group_key else stem
-            if label == 1 and category and category.upper() not in requested_set:
+        data = _read_json(json_path)
+        top = data[next(iter(data))] if isinstance(data, dict) and data else {}
+        method_items: List[Dict[str, Any]] = []
+        real_group = None
+        for class_key, class_node in top.items():
+            is_real = class_key.lower().endswith("_real")
+            split_node = class_node.get("test") if isinstance(class_node, dict) else None
+            if not isinstance(split_node, dict):
                 continue
-            bases = [root, os.path.dirname(json_file), _path_str(PROJECT_ROOT)]
-            if manipulation:
-                for cand_dir in (os.path.join(root, manipulation), os.path.join(root, manipulation.lower())):
-                    if cand_dir not in bases:
-                        bases.append(cand_dir)
-            if label == 0:
-                for cand_dir in (os.path.join(root, "FaceForensics++_real_data_for_DF40"), os.path.join(root, "faceforensics++_real_data_for_df40")):
-                    if cand_dir not in bases:
-                        bases.append(cand_dir)
-            vid = _pick_str(rec, ("video_id", "video", "vid", "video_name", "sequence", "seq", "name", "id"))
-            if vid:
-                for base in list(bases):
-                    vid_dir = os.path.join(base, vid)
-                    if vid_dir not in bases:
-                        bases.append(vid_dir)
-            face_val = _pick(rec, ("face_idx", "face_index", "face"))
-            try:
-                face_idx = int(face_val) if face_val is not None else 0
-            except Exception:
-                face_idx = 0
-            mask_raw = _pick_str(rec, ("mask_path", "mask", "gt_mask_path"))
-            mask_path = _resolve_existing(mask_raw, bases) if mask_raw else ""
-            frames_val = None
-            for key in ("frames", "frame_paths", "images"):
-                if key in rec and isinstance(rec[key], (list, tuple)):
-                    frames_val = list(rec[key])
-                    break
-            candidates = []
-            if frames_val:
-                for idx, fv in enumerate(frames_val):
-                    path, fi, fcidx = _extract_frame_value(fv, bases, face_idx)
-                    if path:
-                        candidates.append((path, fi if fi is not None else idx, fcidx))
-            else:
-                direct = _pick_str(rec, FRAME_PATH_KEYS + ("video_path",))
-                if direct:
-                    path, fi, fcidx = _extract_frame_value(direct, bases, face_idx)
-                    if path:
-                        if os.path.isdir(path):
-                            for j, img in enumerate(_list_images(path)):
-                                candidates.append((img, j, fcidx))
-                        elif direct.lower().endswith(IMAGE_EXTS) or os.path.isfile(path) or rec_label is None:
-                            candidates.append((path, fi, fcidx))
-            for path, fi, fcidx in candidates:
-                frame_mask = mask_path
-                if os.path.isdir(path):
-                    for j, img in enumerate(_list_images(path)):
-                        item = _make_item_from_frame(img, "df40", label, manipulation, "raw", vid, j, fcidx, frame_mask, False)
-                        if item is not None:
-                            items.append(item)
-                else:
-                    item = _make_item_from_frame(path, "df40", label, manipulation, "raw", vid, fi, fcidx, frame_mask, False)
-                    if item is not None:
-                        items.append(item)
-    if parsed_files == 0:
-        return [], _missing_meta("failed to parse DF40 JSON files")
-    items = _dedupe_items(items)
+            for video_id, record in split_node.items():
+                if not isinstance(record, dict) or not isinstance(record.get("frames"), list):
+                    continue
+                frames = list(record["frames"])
+                if not frames:
+                    continue
+                if max_frames_per_video and len(frames) > max_frames_per_video:
+                    keep = sorted(set(int(round(float(i))) for i in np.linspace(0, len(frames) - 1, num=max_frames_per_video)))
+                    frames = [frames[i] for i in keep]
+                stats["real_videos" if is_real else "fake_videos"] += 1
+                for frame_index, rel in enumerate(frames):
+                    parts = [p for p in str(rel).replace("\\", "/").split("/") if p and p != "."]
+                    lowered = [p.lower() for p in parts]
+                    if "faceforensics++" in lowered:
+                        group = "ffpp"
+                        rel_parts = parts[lowered.index("faceforensics++"):]
+                        path = index_for(real_dir).resolve(rel_parts) if real_dir else None
+                        vid_key = f"ffpp_real/{video_id}"
+                    else:
+                        group = method
+                        start = lowered.index("df40") + 2 if "df40" in lowered else 1
+                        rel_parts = parts[start:]
+                        path = index_for(method_dir).resolve(rel_parts)
+                        vid_key = f"{method}_real/{video_id}" if is_real else f"{method}/{video_id}"
+                    if is_real:
+                        real_group = group
+                    if path is None:
+                        stats["missing_frames"] += 1
+                        continue
+                    stats["real_frames" if is_real else "fake_frames"] += 1
+                    if is_real and path in seen_paths:
+                        continue
+                    seen_paths.add(path)
+                    item = _make_item_from_frame(path, "df40", 0 if is_real else 1, "real" if is_real else method, "raw", vid_key, frame_index, 0, "", False)
+                    item["df40_category"] = "" if is_real else category
+                    item["real_group"] = group
+                    method_items.append(item)
+        for item in method_items:
+            if item["label"] == 1:
+                item["real_group"] = real_group or ""
+        stats["real_group"] = real_group
+        stats["status"] = "ok" if stats["fake_frames"] > 0 and stats["real_frames"] > 0 else "missing frames"
+        items.extend(method_items)
+    if not items:
+        return [], _missing_meta("DF40: no readable frames for any method")
+    methods_ok = sorted(m for m, s in per_method.items() if s["status"] == "ok")
     meta = _ok_meta(
         items,
         root=root,
-        categories=requested_cats,
-        methods_used=sorted(methods_used),
-        categories_used=sorted(categories_used),
-        num_methods=len(methods_used),
-        json_files=len(json_files),
+        categories=requested,
+        num_methods=len(methods_ok),
+        methods_used=methods_ok,
+        methods_missing={m: s["status"] for m, s in per_method.items() if s["status"] != "ok"},
+        per_method=per_method,
+        max_frames_per_video=max_frames_per_video,
     )
     return items, meta
 

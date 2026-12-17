@@ -43,9 +43,15 @@ from src_v3.config_v3 import (
     get_outputs_v3_root,
     get_processed_v3_root,
     get_ffpp_root,
+    get_celebdf_root,
+    get_dfdc_root,
+    get_wilddeepfake_root,
+    get_df40_root,
+    get_dolos_root,
     load_official_ffpp_splits,
 )
 from src_v3.dataset_v3 import (
+    DF40_METHOD_CATEGORIES,
     UnifiedForensicsDatasetV3,
     RealOnRealControlDatasetV3,
     SyntheticSmokeDatasetV3,
@@ -1049,6 +1055,14 @@ def _stack_or_list(values: List[Any], dtype: Any = np.float32) -> Any:
         return arrays
 
 
+def _video_key(manipulation: str, compression: str, video_id: str) -> str:
+    # Loaders that already namespace ids (DFDC "DFDC_Fake/<id>", DF40 "<method>/<id>") are kept.
+    if manipulation and video_id.startswith(manipulation + "/"):
+        return video_id
+    prefix = "/".join(part for part in (manipulation, compression) if part)
+    return prefix + "/" + video_id if prefix else video_id
+
+
 def run_inference_on_dataset(
     model: nn.Module,
     dataset: Dataset,
@@ -1065,6 +1079,7 @@ def run_inference_on_dataset(
     probs_list: List[float] = []
     labels_list: List[int] = []
     video_ids: List[str] = []
+    raw_video_ids: List[str] = []
     frame_indices: List[int] = []
     face_idxs: List[int] = []
     manipulations_all: List[str] = []
@@ -1150,7 +1165,7 @@ def run_inference_on_dataset(
                     vid = video_raw[i]
                     if vid is None or str(vid) == "":
                         vid = path_v if path_v else "sample_" + str(gidx)
-                    video_ids.append(str(vid))
+                    raw_video_ids.append(str(vid))
                     rgb_paths.append(path_v)
                     fr = frame_raw[i]
                     if fr is None or str(fr) == "":
@@ -1174,7 +1189,12 @@ def run_inference_on_dataset(
                     ma_s = "" if ma is None else str(ma)
                     manipulations_all.append(ma_s)
                     co = comp_raw[i]
-                    compressions_all.append("" if co is None else str(co))
+                    co_s = "" if co is None else str(co)
+                    compressions_all.append(co_s)
+                    # FF++ reuses one source-pair id ("000_003") for DF, F2F, FS and NT, so the
+                    # video key must include manipulation and compression or video-level
+                    # aggregation averages four different videos together.
+                    video_ids.append(_video_key(ma_s, co_s, str(vid)))
                     if is_phdnet:
                         if batch_her is not None and i < batch_her.size:
                             her_list.append(float(batch_her[i]))
@@ -1247,6 +1267,7 @@ def run_inference_on_dataset(
         "probs": np.asarray(probs_list, dtype=np.float32),
         "labels": np.asarray(labels_list, dtype=np.int64),
         "video_ids": np.asarray(video_ids, dtype=str),
+        "raw_video_ids": np.asarray(raw_video_ids, dtype=str),
         "frame_indices": np.asarray(frame_indices, dtype=np.int64),
         "face_idxs": np.asarray(face_idxs, dtype=np.int64),
         "manipulations": np.asarray(manipulations_all, dtype=str),
@@ -2157,26 +2178,22 @@ def calibrate_on_ffpp_val(
                     splits_info = {"val_count": len(val_split) if hasattr(val_split, "__len__") else None}
         except Exception:
             splits_info = None
-        try:
-            val_items = load_ffpp_v3_items(
-                "val",
-                [val_comp],
-                list(FFPP_MANIPULATIONS),
-                [],
-                processed_root,
-            )
-            dataset = UnifiedForensicsDatasetV3(
-                items=val_items,
-                target_size=224,
-                is_train=False,
-                sbi_mode="none",
-                sbi_prob=0.0,
-                include_nt_mask=True,
-                invert_mask_polarity=False,
-                transform_fn=None,
-            )
-        except Exception:
-            dataset = _build_smoke_dataset(args, processed_root)
+        # No synthetic fallback here: calibrating on anything but FF++ val would silently
+        # change every threshold and temperature used on the test sets.
+        val_items = _loader_items(
+            load_ffpp_v3_items("val", [val_comp], list(FFPP_MANIPULATIONS), [], processed_root),
+            f"ffpp_{val_comp} val (calibration)",
+        )
+        dataset = UnifiedForensicsDatasetV3(
+            items=val_items,
+            target_size=224,
+            is_train=False,
+            sbi_mode="none",
+            sbi_prob=0.0,
+            include_nt_mask=True,
+            invert_mask_polarity=False,
+            transform_fn=None,
+        )
     info = run_inference_on_dataset(
         model=model,
         dataset=dataset,
@@ -2222,49 +2239,44 @@ def calibrate_on_ffpp_val(
                 temp_video = 1.0
         except Exception:
             temp_video = 1.0
-    mean_mask = _mean_masks_array(info.get("target_masks"), info.get("mask_is_fake"), only_positive=True)
-    try:
-        if dataset is not None and len(dataset) > 0:
+    # Blind_Center_Mask baseline: mean of training masks (protocol section 4), from a seeded
+    # sample of DF/F2F/FS training frames that have a mask. The val masks are only a fallback.
+    mean_mask = None
+    if smoke_dataset is None:
+        try:
+            train_items = _loader_items(
+                load_ffpp_v3_items("train", [val_comp], list(FFPP_MANIPULATIONS), [], processed_root),
+                f"ffpp_{val_comp} train (blind mask)",
+            )
+            masked = [
+                item for item in train_items
+                if int(item.get("label", 0)) == 1
+                and str(item.get("manipulation", "")) in CLEAN_MASKED_MANIPULATIONS
+                and item.get("mask_path")
+            ]
+            rng = np.random.default_rng(42)
+            pick = rng.choice(len(masked), size=min(500, len(masked)), replace=False) if masked else []
+            train_ds = UnifiedForensicsDatasetV3(
+                items=[masked[int(i)] for i in pick],
+                target_size=224,
+                is_train=False,
+                sbi_mode="none",
+                sbi_prob=0.0,
+                include_nt_mask=False,
+                invert_mask_polarity=False,
+                transform_fn=None,
+            )
             train_masks = []
-            limit = min(len(dataset), 500)
-            if smoke_dataset is None:
-                try:
-                    train_items = load_ffpp_v3_items(
-                        "train",
-                        [val_comp],
-                        list(ALL_MASKED_MANIPULATIONS),
-                        [],
-                        processed_root,
-                    )
-                    train_ds = UnifiedForensicsDatasetV3(
-                        items=train_items,
-                        target_size=224,
-                        is_train=False,
-                        sbi_mode="none",
-                        sbi_prob=0.0,
-                        include_nt_mask=True,
-                        invert_mask_polarity=False,
-                        transform_fn=None,
-                    )
-                    limit = min(len(train_ds), 500)
-                    for i in range(limit):
-                        try:
-                            sample = train_ds[i]
-                            m, lab = _sample_mask_label(sample)
-                            if m is not None and (lab is None or lab == 1) and float(m.sum()) > 0:
-                                train_masks.append(m)
-                        except Exception:
-                            continue
-                    train_mean = _mean_masks_array(train_masks, None, only_positive=True)
-                    if train_mean is not None:
-                        if mean_mask is not None and mean_mask.shape == train_mean.shape:
-                            mean_mask = (0.5 * mean_mask + 0.5 * train_mean).astype(np.float32)
-                        elif mean_mask is None:
-                            mean_mask = train_mean
-                except Exception:
-                    pass
-    except Exception:
-        pass
+            for i in range(len(train_ds)):
+                m, lab = _sample_mask_label(train_ds[i])
+                if m is not None and float(m.sum()) > 0:
+                    train_masks.append(m)
+            mean_mask = _mean_masks_array(train_masks, None, only_positive=True)
+            print(f"blind center mask: mean of {len(train_masks)} training masks")
+        except Exception as error:
+            print(f"blind center mask: training masks unavailable ({error}); falling back to val masks")
+    if mean_mask is None:
+        mean_mask = _mean_masks_array(info.get("target_masks"), info.get("mask_is_fake"), only_positive=True)
     blind_val = _blind_mask_metrics(mean_mask, info.get("target_masks"), info.get("mask_is_fake"))
     mask_path = ""
     if output_dir is not None:
@@ -2375,11 +2387,22 @@ def _build_smoke_dataset(args: Any, processed_root: Path) -> Dataset:
     return _construct_dataset_from_candidates(SyntheticSmokeDatasetV3, candidates)
 
 
-def _wrap_dataset_items(items: Any, **kwargs: Any) -> Dataset:
+def _loader_items(result: Any, name: str) -> List[Dict[str, Any]]:
+    """dataset_v3 loaders return (items, meta): unwrap it and fail loudly when nothing was loaded."""
+    meta: Dict[str, Any] = {}
+    if isinstance(result, tuple) and len(result) == 2 and isinstance(result[1], dict):
+        result, meta = result
+    items = list(result or [])
+    if not items or not all(isinstance(item, dict) for item in items):
+        raise RuntimeError(f"{name}: no usable items loaded (status={meta.get('status')!r}, reason={meta.get('reason')!r})")
+    return items
+
+
+def _wrap_dataset_items(items: Any, name: str = "benchmark", **kwargs: Any) -> Dataset:
     if isinstance(items, Dataset):
         return items
     params = {
-        "items": items,
+        "items": _loader_items(items, name),
         "target_size": 224,
         "is_train": False,
         "sbi_mode": "none",
@@ -2392,108 +2415,34 @@ def _wrap_dataset_items(items: Any, **kwargs: Any) -> Dataset:
     return UnifiedForensicsDatasetV3(**params)
 
 
-def _find_root(candidates: List[Path]) -> Path:
-    for c in candidates:
-        try:
-            if c.exists():
-                return c
-        except Exception:
-            continue
-    return candidates[0] if candidates else ROOT
-
-
 def _dataset_roots(processed_root: Path) -> Dict[str, Path]:
-    pr = Path(PROJECT_ROOT)
-    data_candidates = [pr / "data", pr / "datasets", pr / "dataset", processed_root.parent, processed_root]
+    # Raw dataset roots come from config_v3 (env vars, container mounts, project datasets/),
+    # the same resolution dataset_v3 and the extractor use.
     return {
-        "data": _find_root(data_candidates),
-        "ffpp": _safe_get_path(get_ffpp_root, default=str(processed_root.parent / "FF++")),
-        "celebdf": _find_root([
-            pr / "data" / "CelebDF-v2",
-            pr / "data" / "CelebDF",
-            pr / "data" / "celebdf",
-            pr / "datasets" / "CelebDF-v2",
-            processed_root.parent / "CelebDF-v2",
-            processed_root.parent / "CelebDF",
-            processed_root / "CelebDF-v2",
-            processed_root / "CelebDF",
-        ]),
-        "dfdcp": _find_root([
-            pr / "data" / "DFDC-P",
-            pr / "data" / "DFDCP",
-            pr / "data" / "dfdcp",
-            pr / "datasets" / "DFDC-P",
-            processed_root.parent / "DFDC-P",
-            processed_root / "DFDC-P",
-        ]),
-        "dfdc": _find_root([
-            pr / "data" / "DFDC",
-            pr / "data" / "dfdc",
-            pr / "datasets" / "DFDC",
-            processed_root.parent / "DFDC",
-            processed_root / "DFDC",
-        ]),
-        "wilddeepfake": _find_root([
-            pr / "data" / "WildDeepfake",
-            pr / "data" / "wilddeepfake",
-            pr / "datasets" / "WildDeepfake",
-            processed_root.parent / "WildDeepfake",
-            processed_root / "WildDeepfake",
-        ]),
-        "df40": _find_root([
-            pr / "data" / "DF40",
-            pr / "data" / "df40",
-            pr / "datasets" / "DF40",
-            processed_root.parent / "DF40",
-            processed_root / "DF40",
-        ]),
-        "dolos": _find_root([
-            pr / "data" / "Dolos",
-            pr / "data" / "dolos",
-            pr / "datasets" / "Dolos",
-            processed_root.parent / "Dolos",
-            processed_root / "Dolos",
-        ]),
+        "data": Path(processed_root).parent,
+        "ffpp": get_ffpp_root(),
+        "celebdf": get_celebdf_root(),
+        "dfdcp": get_dfdc_root(),
+        "dfdc": get_dfdc_root(),
+        "wilddeepfake": get_wilddeepfake_root(),
+        "df40": get_df40_root(),
+        "dolos": get_dolos_root(),
     }
 
 
 def _build_real_on_real_dataset(args: Any, processed_root: Path) -> Dataset:
-    roots = _dataset_roots(processed_root)
-    sig = inspect.signature(RealOnRealControlDatasetV3)
-    params = sig.parameters
-    need_items = "items" in params
-    items = None
-    if need_items:
-        try:
-            items = load_ffpp_v3_items("test", ["c23"], list(FFPP_MANIPULATIONS), [], processed_root)
-        except Exception:
-            items = load_ffpp_v3_items("val", ["c23"], list(FFPP_MANIPULATIONS), [], processed_root)
-    base = {
-        "items": items,
-        "processed_root": processed_root,
-        "root": processed_root,
-        "data_root": processed_root,
-        "ffpp_root": roots["ffpp"],
-        "split": "test",
-        "compression": "c23",
-        "compressions": ["c23"],
-        "target_size": 224,
-        "is_train": False,
-        "sbi_mode": "none",
-        "sbi_prob": 0.0,
-        "include_nt_mask": True,
-        "invert_mask_polarity": False,
-        "transform_fn": None,
-        "seed": 42,
-    }
-    candidates = [dict(base)]
-    c2 = dict(base)
-    c2["split"] = "val"
-    candidates.append(c2)
-    c3 = dict(base)
-    c3["items"] = load_ffpp_v3_items("val", ["c23"], list(FFPP_MANIPULATIONS), [], processed_root) if need_items else items
-    candidates.append(c3)
-    return _construct_dataset_from_candidates(RealOnRealControlDatasetV3, candidates)
+    items = _loader_items(
+        load_ffpp_v3_items("test", ["c23"], list(FFPP_MANIPULATIONS), [], processed_root),
+        "ffpp_c23 test (real-on-real)",
+    )
+    return RealOnRealControlDatasetV3(
+        items=items,
+        target_size=224,
+        is_train=False,
+        sbi_mode="multi_region",
+        jpeg_sim_prob=0.0,
+        transform_fn=None,
+    )
 
 
 def _load_benchmark_dataset(name: str, args: Any, processed_root: Path) -> Dataset:
@@ -2504,54 +2453,46 @@ def _load_benchmark_dataset(name: str, args: Any, processed_root: Path) -> Datas
     if nm.startswith("ffpp_"):
         comp = "c40" if nm.endswith("c40") else "c23"
         items = load_ffpp_v3_items("test", [comp], list(FFPP_MANIPULATIONS), [], processed_root)
-        return _wrap_dataset_items(items)
+        return _wrap_dataset_items(items, nm)
     if nm.startswith("faceshifter_"):
         comp = "c40" if nm.endswith("c40") else "c23"
         items = load_faceshifter_v3_items([comp], processed_root)
-        return _wrap_dataset_items(items)
+        return _wrap_dataset_items(items, nm)
     if nm.startswith("dfd_"):
         comp = "c40" if nm.endswith("c40") else "c23"
         items = load_dfd_v3_items([comp], processed_root)
-        return _wrap_dataset_items(items)
+        return _wrap_dataset_items(items, nm)
     if nm == "celebdf_v2":
         items = load_celebdf_v3_items(processed_root, roots["celebdf"])
-        return _wrap_dataset_items(items)
+        return _wrap_dataset_items(items, nm)
     if nm == "dfdcp":
-        try:
-            items = load_dfdcp_items(roots["dfdcp"], "test")
-        except Exception:
-            items = load_dfdcp_items(roots["dfdcp"], "val")
-        return _wrap_dataset_items(items)
+        items = load_dfdcp_items(roots["dfdcp"], "test")
+        return _wrap_dataset_items(items, nm)
     if nm == "dfdc":
-        try:
-            items = load_dfdc_items(roots["dfdc"], "test")
-        except Exception:
-            items = load_dfdc_items(roots["dfdc"], "val")
-        return _wrap_dataset_items(items)
+        items = load_dfdc_items(roots["dfdc"], "test")
+        return _wrap_dataset_items(items, nm)
     if nm == "wilddeepfake":
         items = load_wilddeepfake_items(roots["wilddeepfake"], 16)
-        return _wrap_dataset_items(items)
+        return _wrap_dataset_items(items, nm)
     if nm == "ffiw10k":
         items = load_ffiw10k_items(processed_root)
-        return _wrap_dataset_items(items)
+        return _wrap_dataset_items(items, nm)
     if nm == "df40":
-        items = None
-        try:
-            items = load_df40_items(roots["df40"], ["FS", "FR", "EFS", "FE"], None)
-        except Exception:
-            try:
-                items = load_df40_items(roots["df40"], ["FS", "FR", "EFS", "FE"], 100)
-            except Exception:
-                items = load_df40_items(roots["df40"], None, None)
-        return _wrap_dataset_items(items)
+        items = load_df40_items(roots["df40"], ["FS", "FR", "EFS", "FE"], None)
+        return _wrap_dataset_items(items, nm)
     if nm == "dolos":
         items = load_dolos_items(roots["dolos"], ["lama", "ldm", "pluralistic", "repaint-p2-9k"])
-        return _wrap_dataset_items(items)
+        return _wrap_dataset_items(items, nm)
     raise ValueError("Unknown benchmark: " + str(name))
+
+
+_DF40_METHOD_TO_CATEGORY = {method.lower(): cat for cat, methods in DF40_METHOD_CATEGORIES.items() for method in methods}
 
 
 def _df40_category(manip: str) -> str:
     s = str(manip).strip()
+    if s.lower() in _DF40_METHOD_TO_CATEGORY:
+        return _DF40_METHOD_TO_CATEGORY[s.lower()]
     su = s.upper()
     for cat in ["EFS", "FS", "FR", "FE"]:
         if su == cat or su.startswith(cat + "/") or su.startswith(cat + "_") or su.startswith(cat + "-"):
@@ -2564,6 +2505,9 @@ def _df40_category(manip: str) -> str:
     return "UNKNOWN"
 
 
+_REAL_MANIPULATIONS = {"real", "youtube", "original", "real_on_real", ""}
+
+
 def _per_manip_frame_metrics(
     manipulations: Any,
     y: np.ndarray,
@@ -2572,28 +2516,42 @@ def _per_manip_frame_metrics(
     val_thresh: float,
     eer_thresh: Optional[float],
     temperature: Optional[float],
+    real_groups: Optional[Sequence[str]] = None,
 ) -> Dict[str, Any]:
-    manips = np.asarray(manipulations)
+    """Frame metrics per fake manipulation: that manipulation's fakes against the real frames.
+
+    With real_groups (DF40), each fake is compared only with the reals of its own group (the
+    shared FF++ reals, or the method's own reals); otherwise with every real frame.
+    """
+    manips = np.asarray([str(m) for m in np.asarray(manipulations).reshape(-1)])
     out: Dict[str, Any] = {}
     if manips.size != y.size:
         return out
-    unique = []
-    seen = set()
-    for m in manips:
-        key = str(m)
-        if key not in seen:
-            seen.add(key)
-            unique.append(key)
-    for key in unique:
-        mask = np.asarray([str(m) == key for m in manips], dtype=bool)
-        if mask.sum() == 0:
+    is_real = y == 0
+    groups = None
+    if real_groups is not None and len(real_groups) == y.size:
+        groups = np.asarray([str(g) for g in real_groups])
+    for key in dict.fromkeys(manips[y == 1].tolist()):
+        if key.lower() in _REAL_MANIPULATIONS:
+            continue
+        fake_sel = (manips == key) & (y == 1)
+        real_sel = is_real
+        if groups is not None:
+            fake_groups = set(groups[fake_sel].tolist())
+            real_sel = is_real & np.isin(groups, list(fake_groups))
+        mask = fake_sel | real_sel
+        if fake_sel.sum() == 0 or real_sel.sum() == 0:
             continue
         ym = y[mask]
         pm = probs[mask]
         lm = logits[mask]
         res = _compute_binary(ym, pm, lm, val_thresh, eer_thresh, temperature, False)
         res = _ensure_binary_fields(res, ym, pm, val_thresh)
-        out[key if key else "unknown"] = _clean_metric_dict(res)
+        res = _clean_metric_dict(res)
+        if isinstance(res, dict):
+            res["n_fake_frames"] = int(fake_sel.sum())
+            res["n_real_frames"] = int(real_sel.sum())
+        out[key] = res
     return out
 
 
@@ -2699,6 +2657,7 @@ def _save_predictions_npz(
     roc_fpr, roc_tpr, pr_precision, pr_recall = curves
     payload = {
         "video_ids": _str_array(info.get("video_ids")),
+        "raw_video_ids": _str_array(info.get("raw_video_ids")),
         "frame_indices": _int_array(info.get("frame_indices")),
         "face_idxs": _int_array(info.get("face_idxs"), 0),
         "labels": np.asarray(info.get("labels", []), dtype=np.int64),
@@ -2836,6 +2795,11 @@ def evaluate_benchmark(
         eer_thresh=video_eer,
         temperature=temp_video,
     )
+    real_groups = None
+    ds_items = getattr(dataset, "items", None)
+    if isinstance(ds_items, list) and len(ds_items) == y.size and any(isinstance(it, dict) and it.get("real_group") for it in ds_items):
+        # run_inference_on_dataset iterates the dataset in order (shuffle=False), so items align with y.
+        real_groups = [str(it.get("real_group", "")) for it in ds_items]
     per_manip = _per_manip_frame_metrics(
         info["manipulations"],
         y,
@@ -2844,6 +2808,7 @@ def evaluate_benchmark(
         val_thresh,
         eer_thresh,
         temp_frame,
+        real_groups=real_groups,
     )
     result: Dict[str, Any] = {
         "name": str(name),
@@ -3476,7 +3441,7 @@ def main() -> int:
 
 def _load_ffpp_c23_for_perturbation(args: Any, processed_root: Path) -> Dataset:
     items = load_ffpp_v3_items("test", ["c23"], list(FFPP_MANIPULATIONS), [], processed_root)
-    return _wrap_dataset_items(items)
+    return _wrap_dataset_items(items, "ffpp_c23 test (perturbation)")
 
 
 if __name__ == "__main__":
