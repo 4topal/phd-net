@@ -146,6 +146,24 @@ def _list_images(dir_path: str) -> List[str]:
     return files
 
 
+_DIR_LISTING_CACHE: Dict[str, Optional[frozenset]] = {}
+
+
+def _cached_exists(path: str) -> bool:
+    parent, name = os.path.split(os.path.normpath(path))
+    if not name:
+        return os.path.exists(path)
+    key = parent or "."
+    listing = _DIR_LISTING_CACHE.get(key, False)
+    if listing is False:
+        try:
+            listing = frozenset(os.listdir(key))
+        except OSError:
+            listing = None
+        _DIR_LISTING_CACHE[key] = listing
+    return listing is not None and name in listing
+
+
 def _resolve_existing(value: Any, bases: Sequence[str]) -> str:
     val = _path_str(value).strip()
     if not val:
@@ -158,7 +176,7 @@ def _resolve_existing(value: Any, bases: Sequence[str]) -> str:
             candidates.append(os.path.join(_path_str(base), val))
     candidates.append(val)
     for cand in candidates:
-        if os.path.exists(cand):
+        if _cached_exists(cand):
             return os.path.normpath(cand)
     for cand in candidates:
         if cand:
@@ -866,6 +884,7 @@ def _normalize_manifest_item(
     default_manipulation: str = "real",
     default_label: Optional[int] = None,
     compression_default: str = "raw",
+    mask_bases: Optional[Sequence[str]] = None,
 ) -> Optional[Dict[str, Any]]:
     if not isinstance(entry, dict):
         return None
@@ -876,7 +895,7 @@ def _normalize_manifest_item(
         return None
     rgb_path = _resolve_existing(path_val, bases)
     mask_val = _pick_str(entry, ("mask_path", "mask", "gt_mask_path", "mask_file", "mask_filename"))
-    mask_path = _resolve_existing(mask_val, bases) if mask_val else ""
+    mask_path = _resolve_existing(mask_val, mask_bases if mask_bases is not None else bases) if mask_val else ""
     raw_label = entry.get("label")
     if raw_label is None:
         raw_label = entry.get("is_fake")
@@ -1049,6 +1068,17 @@ def _split_ids_from_obj(splits: Any, split: str) -> Optional[Sequence[Any]]:
 
 
 def _call_is_in_official(video_id: str, split: str, splits: Any) -> bool:
+    if isinstance(splits, dict) and isinstance(splits.get(split), dict) and "base_ids" in splits[split]:
+        sd = splits[split]
+        cache = sd.get("_set_cache")
+        if cache is None:
+            cache = {"base_ids": {str(x) for x in sd.get("base_ids", [])}, "pair_ids": {str(x) for x in sd.get("pair_ids", [])}}
+            sd["_set_cache"] = cache
+        vid = str(video_id)
+        if vid in cache["base_ids"]:
+            return True
+        parts = vid.split("_")
+        return len(parts) == 2 and parts[0] in cache["base_ids"] and parts[1] in cache["base_ids"]
     attempts = [
         lambda: is_video_in_official_split(video_id, split, splits),
         lambda: is_video_in_official_split(video_id, split, splits=splits),
@@ -1128,10 +1158,10 @@ def load_ffpp_v3_items(
     if err is not None:
         return [], _missing_meta(err)
     entries = _flatten_manifest(data)
-    bases = [os.path.dirname(manifest), os.path.join(root, "ffpp"), root, _path_str(PROJECT_ROOT), _path_str(get_ffpp_root())]
+    bases = [os.path.join(root, "ffpp", "faces"), os.path.dirname(manifest), os.path.join(root, "ffpp"), root, _path_str(PROJECT_ROOT), _path_str(get_ffpp_root())]
     items = []
     for entry in entries:
-        item = _normalize_manifest_item(entry, "ffpp", bases, default_manipulation="youtube", compression_default="c23")
+        item = _normalize_manifest_item(entry, "ffpp", bases, default_manipulation="youtube", compression_default="c23", mask_bases=[os.path.join(root, "ffpp", "masks")] + bases[1:])
         if item is not None:
             items.append(item)
     items = _filter_items_common(items, compressions, manipulations, exclude_manipulations)

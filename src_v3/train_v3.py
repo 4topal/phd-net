@@ -534,8 +534,7 @@ def _grad_group_modules(model: Any) -> Dict[str, List[Any]]:
 
 
 def _grad_norm(modules: List[Any]) -> Optional[float]:
-    total = 0.0
-    seen = False
+    sq_norms = []
     for module in modules:
         if module is None:
             continue
@@ -543,11 +542,10 @@ def _grad_norm(modules: List[Any]) -> Optional[float]:
             grad = param.grad
             if grad is None:
                 continue
-            total += float(grad.detach().float().pow(2).sum().item())
-            seen = True
-    if not seen:
+            sq_norms.append(grad.detach().float().pow(2).sum())
+    if not sq_norms:
         return None
-    return math.sqrt(total)
+    return math.sqrt(float(torch.stack(sq_norms).sum().item()))
 
 
 def _scheduled_lr(base_lr: float, step: int, warmup_steps: int, total_steps: int, eta_min: float) -> float:
@@ -1450,6 +1448,8 @@ def validate_epoch(model: Any, ema: Optional[ModelEMAV3], loader: Any, device: t
         model.eval()
     if ema is not None:
         ema.restore()
+    if device.type == "cuda":
+        torch.cuda.empty_cache()
     return {
         "frame": frame,
         "video": video,
@@ -1587,6 +1587,7 @@ def _train_one_epoch(epoch: int, stage: int, model: Any, ema: Optional[ModelEMAV
     peak_vram: Optional[float] = None
     if device.type == "cuda":
         peak_vram = float(torch.cuda.max_memory_allocated() / (1024.0 ** 2))
+        torch.cuda.empty_cache()
     return {
         "loss_mean": total_sum / max(total_batches, 1),
         "losses": losses,
@@ -1744,6 +1745,18 @@ def _try_load_items(args: Any, processed_root: Path, splits: Any, split_name: st
     return None
 
 
+def _ensure_frame_records(args: Any, processed_root: Path, split_name: str, manips: List[str], records: Any) -> Any:
+    if isinstance(records, (list, tuple)) and len(records) > 0 and isinstance(records[0], dict):
+        return records
+    compression = str(args.train_compression)
+    compression_list = compression.split("_") if "_" in compression else [compression]
+    items, meta = load_ffpp_v3_items(split=split_name, compressions=compression_list, manipulations=manips, exclude_manipulations=(_excluded_list(args) if split_name == "train" else None), processed_root=str(processed_root))
+    if not items:
+        raise RuntimeError(f"no frame records loaded for split {split_name!r}: {meta}")
+    print(f"{split_name} frame records loaded from manifest: {len(items)}")
+    return items
+
+
 def _load_splits(args: Any, processed_root: Path) -> Any:
     compression = str(args.train_compression)
     compression_list = compression.split("_") if "_" in compression else [compression]
@@ -1892,7 +1905,7 @@ def _seed_worker(worker_id: int) -> None:
 def _loader_common(args: Any, device: torch.device, offset: int) -> Dict[str, Any]:
     generator = torch.Generator()
     generator.manual_seed(int(args.seed) + offset)
-    common: Dict[str, Any] = {"num_workers": args.num_workers, "pin_memory": device.type == "cuda", "persistent_workers": False, "worker_init_fn": _seed_worker, "generator": generator}
+    common: Dict[str, Any] = {"num_workers": args.num_workers, "pin_memory": device.type == "cuda", "persistent_workers": args.num_workers > 0, "worker_init_fn": _seed_worker, "generator": generator}
     if args.num_workers > 0:
         common["prefetch_factor"] = args.prefetch_factor
     return common
@@ -2212,6 +2225,10 @@ def main() -> None:
     if device.type == "cuda":
         torch.backends.cudnn.benchmark = True
         _AMP_BF16 = _bf16_supported()
+        try:
+            torch.cuda.set_per_process_memory_fraction(0.92, device=device.index if device.index is not None else 0)
+        except Exception as error:
+            print(f"could not set CUDA memory fraction: {error}")
     processed_root = Path(args.processed_root) if args.processed_root else _call_root_fn(get_processed_v3_root, PROJECT_ROOT / "processed_v3", args)
     outputs_root = _call_root_fn(get_outputs_v3_root, PROJECT_ROOT / "outputs_v3", args)
     run_dir = Path(args.output_dir) if args.output_dir else outputs_root / "train" / _run_name(args)
@@ -2240,6 +2257,8 @@ def main() -> None:
             train_records = _try_load_items(args, processed_root, splits, "train", train_manips)
         if val_records is None:
             val_records = _try_load_items(args, processed_root, splits, "val", val_manips)
+        train_records = _ensure_frame_records(args, processed_root, "train", train_manips, train_records)
+        val_records = _ensure_frame_records(args, processed_root, "val", val_manips, val_records)
         train_ds = _build_unified_dataset(args, train_records, "train", True, processed_root, train_manips, splits)
         val_ds = _build_unified_dataset(args, val_records, "val", False, processed_root, val_manips, splits)
         if getattr(train_ds, "sbi_mode", None) != args.sbi_mode or float(getattr(train_ds, "sbi_prob", -1.0)) != 0.0:
