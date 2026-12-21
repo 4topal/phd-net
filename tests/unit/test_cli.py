@@ -23,7 +23,7 @@ def test_paths(capsys):
 
 @pytest.mark.parametrize(
     ("command", "phase"),
-    [("extract", "P2"), ("build-manifest", "P1"), ("predict", "P4"), ("metrics", "P4"),
+    [("extract", "P2"), ("predict", "P4"), ("metrics", "P4"),
      ("report", "P4"), ("xai", "P5"), ("profile", "P5"), ("train", "P6")],
 )
 def test_not_implemented(command, phase, capsys):

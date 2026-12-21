@@ -1,0 +1,128 @@
+# Dataset catalog: name -> ordered parts over manifest v2 files (data/manifests_v2/<manifest>.json).
+# Names match the benchmark names of src_v3/evaluate_v3.py `_load_benchmark_dataset`.
+# Filters per part: split, compressions, manipulations (restricts FAKES only), exclude_manipulations
+# (all records), labels. CLI/code overrides (`catalog.records(name, exclude_manipulations=[...])`) replace
+# a filter in every part. `dedupe: true` keeps the first (face file, label, manipulation).
+entries:
+  ffpp_c23:
+    description: FF++ official test split, c23, reals + four manipulations
+    parts:
+      - manifest: ffpp
+        split: test
+        compressions: [c23]
+        manipulations: [Deepfakes, Face2Face, FaceSwap, NeuralTextures]
+  ffpp_c40:
+    description: FF++ official test split, c40, reals + four manipulations
+    parts:
+      - manifest: ffpp
+        split: test
+        compressions: [c40]
+        manipulations: [Deepfakes, Face2Face, FaceSwap, NeuralTextures]
+  ffpp_c23_train:
+    description: FF++ train split c23 (train_v3 call; override exclude_manipulations for ablations)
+    parts:
+      - manifest: ffpp
+        split: train
+        compressions: [c23]
+        manipulations: [Deepfakes, Face2Face, FaceSwap, NeuralTextures]
+  ffpp_c23_val:
+    description: FF++ val split c23 (checkpoint selection / calibration)
+    parts:
+      - manifest: ffpp
+        split: val
+        compressions: [c23]
+        manipulations: [Deepfakes, Face2Face, FaceSwap, NeuralTextures]
+  ffpp_c40_val:
+    description: FF++ val split c40 (calibration when val_compression=c40)
+    parts:
+      - manifest: ffpp
+        split: val
+        compressions: [c40]
+        manipulations: [Deepfakes, Face2Face, FaceSwap, NeuralTextures]
+  faceshifter_c23:
+    description: FF++ test reals (c23) + FaceShifter fakes, deduplicated (order as src_v3 load_faceshifter_v3_items)
+    dedupe: true
+    parts:
+      - manifest: ffpp
+        split: test
+        compressions: [c23]
+        labels: [0]
+      - manifest: faceshifter
+        compressions: [c23]
+        labels: [1]
+  faceshifter_c40:
+    description: FF++ test reals (c40) + FaceShifter fakes, deduplicated (order as src_v3 load_faceshifter_v3_items)
+    dedupe: true
+    parts:
+      - manifest: ffpp
+        split: test
+        compressions: [c40]
+        labels: [0]
+      - manifest: faceshifter
+        compressions: [c40]
+        labels: [1]
+  dfd_c23:
+    description: DeepFakeDetection c23, largest-face crops (actors = reals)
+    parts:
+      - manifest: dfd
+        compressions: [c23]
+  dfd_c40:
+    description: DeepFakeDetection c40, largest-face crops (actors = reals)
+    parts:
+      - manifest: dfd
+        compressions: [c40]
+  dfd_maskguided_c23:
+    description: standard DFD reals + fakes whose face is chosen by the manipulation mask (c23)
+    parts:
+      - manifest: dfd
+        compressions: [c23]
+        labels: [0]
+      - manifest: dfd_maskguided
+        compressions: [c23]
+        labels: [1]
+  dfd_maskguided_c40:
+    description: standard DFD reals + fakes whose face is chosen by the manipulation mask (c40)
+    parts:
+      - manifest: dfd
+        compressions: [c40]
+        labels: [0]
+      - manifest: dfd_maskguided
+        compressions: [c40]
+        labels: [1]
+  ffiw10k:
+    description: FFIW-10K, all faces
+    parts:
+      - manifest: ffiw10k
+  dfdc:
+    description: DFDC DeepfakeBench test list
+    parts:
+      - manifest: dfdc
+  dfdcp:
+    description: DFDC-P DeepfakeBench test list
+    parts:
+      - manifest: dfdcp
+  wilddeepfake:
+    description: WildDeepfake test, 16 frames per sequence (the benchmark setting)
+    parts:
+      - manifest: wilddeepfake_16f
+  df40:
+    description: DF40 test, categories FS FR EFS FE (set when the manifest is built)
+    parts:
+      - manifest: df40
+  dolos:
+    description: "DOLOS: lama ldm pluralistic repaint-p2-9k (set when the manifest is built); masks have inverted polarity"
+    parts:
+      - manifest: dolos
+  celebdf_v2:
+    description: Celeb-DF v2 official test list
+    parts:
+      - manifest: celebdf
+  # Same records as ffpp_c23. The real-on-real control only uses the reals; that filtering (and
+  # building the SBI-style fakes from them) belongs to the dataset class, not to the catalog.
+  real_on_real:
+    description: FF++ test c23 (the control dataset keeps only the reals)
+    parts:
+      - manifest: ffpp
+        split: test
+        compressions: [c23]
+        manipulations: [Deepfakes, Face2Face, FaceSwap, NeuralTextures]
