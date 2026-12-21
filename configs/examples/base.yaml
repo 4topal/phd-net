@@ -1,0 +1,7 @@
+seed: 42
+model:
+  name: toy
+  depth: 2
+  widths: [8, 16]
+data:
+  batch_size: 32

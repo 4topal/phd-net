@@ -1,0 +1,2 @@
+# Test-only dependencies, installed in a separate Containerfile layer so the runtime layers stay cached.
+pytest==8.3.5

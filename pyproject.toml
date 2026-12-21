@@ -1,0 +1,7 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+    "equivalence: compares against src_v3 reference code",
+    "slow: long-running test",
+]

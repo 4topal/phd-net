@@ -14,4 +14,8 @@ RUN python3 -m pip install --no-cache-dir --no-deps retinaface_pytorch==0.0.8 \
 
 ENV TORCH_HOME=/workspace/models/torch_cache
 
+# Test dependencies last, so rebuilding for them reuses every runtime layer above.
+COPY requirements-dev.txt /tmp/requirements-dev.txt
+RUN python3 -m pip install --no-cache-dir -r /tmp/requirements-dev.txt
+
 CMD ["python3", "--version"]

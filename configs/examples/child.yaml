@@ -1,0 +1,4 @@
+extends: base.yaml
+model:
+  depth: 3
+  widths: [8, 16, 32]
