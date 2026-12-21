@@ -8,8 +8,8 @@ dist/
 build/
 
 # Datasets and Processed Faces (never track raw video/image frames)
-data/
-datasets/
+/data/
+/datasets/
 docs/
 outputs/
 outputs_v3/

@@ -93,6 +93,14 @@ def processed_root() -> Path:
     return _PROJECT_ROOT / "data" / "processed_v3"
 
 
+def manifests_root() -> Path:
+    """Manifest v2 files (phdnet only; src_v3 has no counterpart)."""
+    configured = _resolve_env_path("PHD_NET_MANIFESTS")
+    if configured is not None:
+        return configured
+    return _PROJECT_ROOT / "data" / "manifests_v2"
+
+
 def outputs_root() -> Path:
     configured = _resolve_env_path("PHD_NET_OUTPUTS_V3")
     if configured is not None:
@@ -115,6 +123,7 @@ class ProjectPaths:
     df40: Path
     deepfakebench_jsons: Path
     processed: Path
+    manifests: Path
     outputs: Path
 
     @classmethod
@@ -131,6 +140,7 @@ class ProjectPaths:
             df40=df40_root(),
             deepfakebench_jsons=deepfakebench_jsons_root(),
             processed=processed_root(),
+            manifests=manifests_root(),
             outputs=outputs_root(),
         )
 
