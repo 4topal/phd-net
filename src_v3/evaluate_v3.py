@@ -93,6 +93,8 @@ ALL_BENCHMARKS = [
     "faceshifter_c40",
     "dfd_c23",
     "dfd_c40",
+    "dfd_maskguided_c23",
+    "dfd_maskguided_c40",
     "celebdf_v2",
     "dfdcp",
     "dfdc",
@@ -108,6 +110,8 @@ MASKED_BENCHMARKS = {
     "ffpp_c40",
     "dfd_c23",
     "dfd_c40",
+    "dfd_maskguided_c23",
+    "dfd_maskguided_c40",
     "ffiw10k",
     "dolos",
     "real_on_real",
@@ -2460,7 +2464,8 @@ def _load_benchmark_dataset(name: str, args: Any, processed_root: Path) -> Datas
         return _wrap_dataset_items(items, nm)
     if nm.startswith("dfd_"):
         comp = "c40" if nm.endswith("c40") else "c23"
-        items = load_dfd_v3_items([comp], processed_root)
+        # dfd_maskguided_*: supplementary set whose fake crops follow the manipulation mask.
+        items = load_dfd_v3_items([comp], processed_root, mask_guided=nm.startswith("dfd_maskguided_"))
         return _wrap_dataset_items(items, nm)
     if nm == "celebdf_v2":
         items = load_celebdf_v3_items(processed_root, roots["celebdf"])

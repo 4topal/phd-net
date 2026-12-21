@@ -186,6 +186,41 @@ def select_faces_for_frame(
     return ranked[: max(1, int(max_faces))]
 
 
+MASK_GUIDED_MIN_OVERLAP = 0.05
+
+
+def _mask_overlap(binary_mask: np.ndarray, bbox: Sequence[float]) -> float:
+    """Fraction of the detection box (x, y, w, h) covered by the manipulation mask."""
+    h, w = binary_mask.shape[:2]
+    x0 = int(max(0, np.floor(float(bbox[0]))))
+    y0 = int(max(0, np.floor(float(bbox[1]))))
+    x1 = int(min(w, np.ceil(float(bbox[0]) + float(bbox[2]))))
+    y1 = int(min(h, np.ceil(float(bbox[1]) + float(bbox[3]))))
+    if x1 <= x0 or y1 <= y0:
+        return 0.0
+    return float((binary_mask[y0:y1, x0:x1] > 0).mean())
+
+
+def select_face_by_mask(
+    detected_faces: List[FaceDetection],
+    mask: Optional[np.ndarray],
+    min_overlap: float = MASK_GUIDED_MIN_OVERLAP,
+) -> Tuple[Optional[FaceDetection], float]:
+    """Pick the detection the manipulation mask covers most. Returns (None, overlap) when no face
+    reaches min_overlap, i.e. the manipulated face was not detected in this frame."""
+    if not detected_faces or mask is None:
+        return None, 0.0
+    binary = _binarize_mask(mask)
+    best, best_overlap = None, 0.0
+    for face in detected_faces:
+        overlap = _mask_overlap(binary, face[0])
+        if overlap > best_overlap:
+            best, best_overlap = face, overlap
+    if best is None or best_overlap < float(min_overlap):
+        return None, best_overlap
+    return best, best_overlap
+
+
 def _nms(dets: np.ndarray, iou_threshold: float) -> List[int]:
     if dets.shape[0] == 0:
         return []
@@ -1063,6 +1098,8 @@ def _extract_video(
     masks_root: Path,
     rel_dir: str,
     base_entry: Dict[str, Any],
+    mask_reduce: str = "gray",
+    face_select: str = "largest",
 ) -> Dict[str, Any]:
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
@@ -1080,7 +1117,7 @@ def _extract_video(
         cap.release()
     if not frames:
         logger.warning("no frames decoded from %s", video_path)
-        return {"status": "empty", "entries": [], "frames": 0, "faces": 0, "masks": 0}
+        return {"status": "empty", "entries": [], "frames": 0, "faces": 0, "masks": 0, "skipped_no_mask": 0, "skipped_low_overlap": 0}
     mask_frames: Dict[int, np.ndarray] = {}
     if mask_video_path is not None:
         mask_cap = cv2.VideoCapture(str(mask_video_path))
@@ -1100,13 +1137,32 @@ def _extract_video(
     entries: List[Dict[str, Any]] = []
     saved_faces = 0
     saved_masks = 0
+    skipped_no_mask = 0
+    skipped_low_overlap = 0
     for frame_index in sorted(frames.keys()):
         frame = frames[frame_index]
         detected = detector.detect(frame)
-        selected = select_faces_for_frame(detected, multi_face=multi_face, max_faces=max_faces)
+        mask_frame = mask_frames.get(frame_index)
+        if mask_frame is not None and mask_reduce == "max" and mask_frame.ndim == 3:
+            # Coloured masks (FFIW-10K draws them in magenta, grey value ~118) vanish under the
+            # BGR->grey conversion in _binarize_mask; the brightest channel keeps them.
+            mask_frame = mask_frame.max(axis=2)
+        mask_overlap = None
+        if face_select == "mask":
+            # Multi-person scenes: take the face the manipulation mask covers, not the largest one.
+            # Frames whose mask is missing or covers no detected face are dropped, never guessed.
+            if mask_frame is None:
+                skipped_no_mask += 1
+                continue
+            chosen, mask_overlap = select_face_by_mask([d for d in detected if d[2] is not None], mask_frame)
+            if chosen is None:
+                skipped_low_overlap += 1
+                continue
+            selected = [chosen]
+        else:
+            selected = select_faces_for_frame(detected, multi_face=multi_face, max_faces=max_faces)
         if not selected:
             continue
-        mask_frame = mask_frames.get(frame_index)
         for face_idx, (bbox, score, kps) in enumerate(selected):
             if kps is None:
                 continue
@@ -1163,11 +1219,14 @@ def _extract_video(
                 "crop_scale": base_entry["crop_scale"],
                 "aligned": base_entry["aligned"],
             }
+            if mask_overlap is not None:
+                entry["face_select"] = "mask"
+                entry["mask_overlap"] = round(float(mask_overlap), 4)
             for extra_key, extra_value in base_entry["extra_fields"].items():
                 entry[extra_key] = extra_value
             entries.append(entry)
     status = "ok" if saved_faces > 0 else "no_face"
-    return {"status": status, "entries": entries, "frames": len(frames), "faces": saved_faces, "masks": saved_masks}
+    return {"status": status, "entries": entries, "frames": len(frames), "faces": saved_faces, "masks": saved_masks, "skipped_no_mask": skipped_no_mask, "skipped_low_overlap": skipped_low_overlap}
 
 
 def _process_jobs(
@@ -1189,6 +1248,8 @@ def _process_jobs(
         "frames_sampled": 0,
         "faces_saved": 0,
         "masks_saved": 0,
+        "frames_skipped_no_mask": 0,
+        "frames_skipped_low_overlap": 0,
     }
     if entries:
         logger.info("%s: resuming with %d entries already in %s", dataset_name, len(entries), manifest_path)
@@ -1232,12 +1293,16 @@ def _process_jobs(
             masks_root=masks_root,
             rel_dir=job["rel_dir"],
             base_entry=base_entry,
+            mask_reduce=str(job.get("mask_reduce", "gray")),
+            face_select=str(job.get("face_select", "largest")),
         )
         entries.extend(outcome["entries"])
         stats["videos_processed"] += 1
         stats["frames_sampled"] += outcome["frames"]
         stats["faces_saved"] += outcome["faces"]
         stats["masks_saved"] += outcome["masks"]
+        stats["frames_skipped_no_mask"] += int(outcome.get("skipped_no_mask", 0))
+        stats["frames_skipped_low_overlap"] += int(outcome.get("skipped_low_overlap", 0))
         if outcome["status"] in ("unreadable", "empty"):
             stats["videos_failed"] += 1
         elif outcome["faces"] == 0:
@@ -1379,7 +1444,10 @@ def _run_faceshifter(ctx: Dict[str, Any]) -> Dict[str, Any]:
     )
 
 
-def _run_dfd(ctx: Dict[str, Any]) -> Dict[str, Any]:
+def _run_dfd(ctx: Dict[str, Any], mask_guided: bool = False) -> Dict[str, Any]:
+    """DFD c23/c40. mask_guided=True extracts only the fake videos, choosing in every frame the
+    face the manipulation mask covers (supplementary "clean" set; the reals are the standard
+    largest-face actors crops)."""
     root = _resolve_root(ctx["ffpp_root"], get_ffpp_root, "FF++ (FaceForensics++)")
     compressions = tuple(ctx["compressions"]) or ("c23", "c40")
     jobs = []
@@ -1403,7 +1471,7 @@ def _run_dfd(ctx: Dict[str, Any]) -> Dict[str, Any]:
             logger.warning("dfd %s: expected 363 actors videos, found %d", compression, len(actor_videos))
         if len(dfd_videos) != 3068:
             logger.warning("dfd %s: expected 3068 DeepFakeDetection videos, found %d", compression, len(dfd_videos))
-        for video_path in actor_videos:
+        for video_path in ([] if mask_guided else actor_videos):
             stem = video_path.stem
             jobs.append(
                 {
@@ -1432,18 +1500,17 @@ def _run_dfd(ctx: Dict[str, Any]) -> Dict[str, Any]:
                     "rel_dir": f"{compression}/DeepFakeDetection/{stem}",
                     "mask": _dfd_mask_video_path(root, stem),
                     "multi_face": False,
+                    "face_select": "mask" if mask_guided else "largest",
                     "extra_fields": {},
                 }
             )
     if not jobs:
         raise FileNotFoundError(f"no DeepFakeDetection videos found under {root}")
-    return _process_jobs(
-        "dfd",
-        jobs,
-        ctx,
-        ctx["output_dir"] / "manifest_dfd_v3.json",
-        extra_metadata={"compressions": list(compressions)},
-    )
+    name = "dfd_maskguided" if mask_guided else "dfd"
+    extra: Dict[str, Any] = {"compressions": list(compressions)}
+    if mask_guided:
+        extra.update({"face_select": "mask_overlap", "min_mask_overlap": MASK_GUIDED_MIN_OVERLAP, "reals_from": "manifest_dfd_v3.json"})
+    return _process_jobs(name, jobs, ctx, ctx["output_dir"] / f"manifest_{name}_v3.json", extra_metadata=extra)
 
 
 def _run_celebdf(ctx: Dict[str, Any]) -> Dict[str, Any]:
@@ -1554,6 +1621,7 @@ def _run_ffiw(ctx: Dict[str, Any]) -> Dict[str, Any]:
                 "video_id": stem,
                 "rel_dir": f"{split}/target/{stem}",
                 "mask": mask,
+                "mask_reduce": "max",
                 "multi_face": True,
                 "extra_fields": {},
             }
@@ -1565,7 +1633,7 @@ def _run_ffiw(ctx: Dict[str, Any]) -> Dict[str, Any]:
         jobs,
         ctx,
         ctx["output_dir"] / "manifest_ffiw10k_v3.json",
-        extra_metadata={"val_split": split, "multi_face": True, "max_faces": int(ctx["max_faces"])},
+        extra_metadata={"val_split": split, "multi_face": True, "max_faces": int(ctx["max_faces"]), "mask_reduce": "max"},
     )
 
 
@@ -1590,8 +1658,8 @@ def run_extraction_v3(
     retinaface_backend: str = "retinaface_pytorch",
 ) -> Dict[str, Any]:
     dataset_mode = str(dataset_mode).strip().lower()
-    if dataset_mode not in {"ffpp", "faceshifter", "dfd", "celebdf", "ffiw10k", "all"}:
-        raise ValueError(f"unknown dataset_mode {dataset_mode!r}; expected ffpp, faceshifter, dfd, celebdf, ffiw10k or all")
+    if dataset_mode not in {"ffpp", "faceshifter", "dfd", "dfd_maskguided", "celebdf", "ffiw10k", "all"}:
+        raise ValueError(f"unknown dataset_mode {dataset_mode!r}; expected ffpp, faceshifter, dfd, dfd_maskguided, celebdf, ffiw10k or all")
     num_frames = int(frames_per_video) if frames_per_video else int(FRAMES_PER_VIDEO)
     scale = float(crop_scale) if crop_scale else float(CROP_SCALE)
     size = int(img_size) if img_size else int(IMG_SAVE_SIZE)
@@ -1624,6 +1692,7 @@ def run_extraction_v3(
         "ffpp": _run_ffpp,
         "faceshifter": _run_faceshifter,
         "dfd": _run_dfd,
+        "dfd_maskguided": lambda run_ctx: _run_dfd(run_ctx, mask_guided=True),
         "celebdf": _run_celebdf,
         "ffiw10k": _run_ffiw,
     }
@@ -1676,7 +1745,7 @@ def run_smoke_test() -> int:
 
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="extractor_v3")
-    parser.add_argument("--dataset_mode", default="all", choices=["ffpp", "faceshifter", "dfd", "celebdf", "ffiw10k", "all"])
+    parser.add_argument("--dataset_mode", default="all", choices=["ffpp", "faceshifter", "dfd", "dfd_maskguided", "celebdf", "ffiw10k", "all"])
     parser.add_argument("--detector", default="scrfd", choices=["scrfd", "yunet", "retinaface"])
     parser.add_argument("--model_path", default=None)
     parser.add_argument("--score_threshold", type=float, default=0.50)

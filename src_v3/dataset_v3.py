@@ -1176,10 +1176,10 @@ def load_faceshifter_v3_items(compressions: Any = ("c23",), processed_root: Any 
     if err is not None:
         return [], _missing_meta(err)
     entries = _flatten_manifest(data)
-    bases = [os.path.dirname(manifest), os.path.join(root, "faceshifter"), root, _path_str(PROJECT_ROOT), _path_str(get_ffpp_root())]
+    bases = [os.path.join(root, "faceshifter", "faces"), os.path.dirname(manifest), os.path.join(root, "faceshifter"), root, _path_str(PROJECT_ROOT), _path_str(get_ffpp_root())]
     fs_items = []
     for entry in entries:
-        item = _normalize_manifest_item(entry, "faceshifter", bases, default_manipulation="FaceShifter", compression_default="c23")
+        item = _normalize_manifest_item(entry, "faceshifter", bases, default_manipulation="FaceShifter", compression_default="c23", mask_bases=[os.path.join(root, "faceshifter", "masks")] + bases[1:])
         if item is not None:
             fs_items.append(item)
     fs_items = _filter_items_common(fs_items, compressions, None, None)
@@ -1207,24 +1207,42 @@ def load_faceshifter_v3_items(compressions: Any = ("c23",), processed_root: Any 
     return combined, meta
 
 
-def load_dfd_v3_items(compressions: Any = ("c23",), processed_root: Any = None) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-    root = _path_str(processed_root) if processed_root is not None else _path_str(get_processed_v3_root())
-    candidates = [os.path.join(root, "dfd", "manifest_dfd_v3.json"), os.path.join(root, "manifest_dfd_v3.json")]
-    manifest, data, err = _load_manifest_candidates(candidates)
+def _read_dfd_manifest(root: str, subdir: str, compressions: Any) -> Tuple[List[Dict[str, Any]], Optional[str], Optional[str]]:
+    name = "manifest_dfd_v3.json" if subdir == "dfd" else f"manifest_{subdir}_v3.json"
+    manifest, data, err = _load_manifest_candidates([os.path.join(root, subdir, name), os.path.join(root, name)])
     if manifest is None:
-        return [], _missing_meta("manifest_dfd_v3.json not found under processed_v3")
+        return [], None, f"{name} not found under processed_v3"
     if err is not None:
-        return [], _missing_meta(err)
-    entries = _flatten_manifest(data)
-    bases = [os.path.dirname(manifest), os.path.join(root, "dfd"), root, _path_str(PROJECT_ROOT), _path_str(get_ffpp_root()), _path_str(get_deepfakebench_jsons_root())]
+        return [], manifest, err
+    bases = [os.path.join(root, subdir, "faces"), os.path.dirname(manifest), os.path.join(root, subdir), root, _path_str(PROJECT_ROOT)]
+    mask_bases = [os.path.join(root, subdir, "masks")] + bases[1:]
     items = []
-    for entry in entries:
-        item = _normalize_manifest_item(entry, "dfd", bases, default_manipulation="real", compression_default="c23")
+    for entry in _flatten_manifest(data):
+        item = _normalize_manifest_item(entry, "dfd", bases, default_manipulation="real", compression_default="c23", mask_bases=mask_bases)
         if item is not None:
             items.append(item)
-    items = _filter_items_common(items, compressions, None, None)
-    actors = {item["video_id"] for item in items if int(item.get("label", 0)) == 0}
-    return items, _ok_meta(items, manifest=manifest, num_actors=len(actors))
+    return _filter_items_common(items, compressions, None, None), manifest, None
+
+
+def load_dfd_v3_items(compressions: Any = ("c23",), processed_root: Any = None, mask_guided: bool = False) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """DFD test items. mask_guided=True swaps the fakes for the mask-guided extraction, in which the
+    face is the one the manipulation mask covers instead of the largest face (multi-person scenes);
+    the real actors videos are the same largest-face crops in both variants."""
+    root = _path_str(processed_root) if processed_root is not None else _path_str(get_processed_v3_root())
+    items, manifest, err = _read_dfd_manifest(root, "dfd", compressions)
+    if err is not None:
+        return [], _missing_meta(err)
+    if not mask_guided:
+        actors = {item["video_id"] for item in items if int(item.get("label", 0)) == 0}
+        return items, _ok_meta(items, manifest=manifest, num_actors=len(actors))
+    reals = [item for item in items if int(item.get("label", 0)) == 0]
+    mg_items, mg_manifest, mg_err = _read_dfd_manifest(root, "dfd_maskguided", compressions)
+    if mg_err is not None:
+        return [], _missing_meta(mg_err)
+    fakes = [item for item in mg_items if int(item.get("label", 0)) == 1]
+    combined = reals + fakes
+    actors = {item["video_id"] for item in reals}
+    return combined, _ok_meta(combined, manifest=mg_manifest, real_manifest=manifest, num_actors=len(actors), face_selection="mask_overlap")
 
 
 def load_celebdf_v3_items(processed_root: Any = None, celebdf_root: Any = None) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
@@ -1237,10 +1255,10 @@ def load_celebdf_v3_items(processed_root: Any = None, celebdf_root: Any = None) 
     if err is not None:
         return [], _missing_meta(err)
     entries = _flatten_manifest(data)
-    bases = [os.path.dirname(manifest), os.path.join(root, "celebdf"), root, _path_str(PROJECT_ROOT), celeb_root]
+    bases = [os.path.join(root, "celebdf", "faces"), os.path.dirname(manifest), os.path.join(root, "celebdf"), root, _path_str(PROJECT_ROOT), celeb_root]
     items = []
     for entry in entries:
-        item = _normalize_manifest_item(entry, "celebdf", bases, default_manipulation="real", compression_default="raw")
+        item = _normalize_manifest_item(entry, "celebdf", bases, default_manipulation="real", compression_default="raw", mask_bases=[os.path.join(root, "celebdf", "masks")] + bases[1:])
         if item is not None:
             items.append(item)
     official = _find_key_value(data, ("official_518_test_list", "official_test_list", "test_list", "official_518_ids"))
@@ -1459,6 +1477,7 @@ def load_ffiw10k_items(processed_root: Any = None) -> Tuple[List[Dict[str, Any]]
         return [], _missing_meta(err)
     entries = _flatten_manifest(data)
     bases = [
+        os.path.join(root, "ffiw10k", "faces"),
         os.path.dirname(manifest),
         os.path.join(root, "ffiw10k"),
         os.path.join(root, "ffiw"),
@@ -1466,9 +1485,10 @@ def load_ffiw10k_items(processed_root: Any = None) -> Tuple[List[Dict[str, Any]]
         _path_str(PROJECT_ROOT),
         _path_str(get_ffiw_root()),
     ]
+    mask_bases = [os.path.join(root, "ffiw10k", "masks")] + bases[1:]
     items = []
     for entry in entries:
-        item = _normalize_manifest_item(entry, "ffiw10k", bases, default_manipulation="real", compression_default="raw")
+        item = _normalize_manifest_item(entry, "ffiw10k", bases, default_manipulation="real", compression_default="raw", mask_bases=mask_bases)
         if item is not None:
             items.append(item)
     return items, _ok_meta(items, manifest=manifest, multi_face_max=True)
