@@ -11,7 +11,6 @@ from phdnet.paths import ProjectPaths
 
 # subcommand -> phase that implements it
 _FUTURE = {
-    "extract": "P2",
     "predict": "P4",
     "metrics": "P4",
     "report": "P4",
@@ -37,6 +36,12 @@ def _build_parser() -> argparse.ArgumentParser:
     build.add_argument("--source", action="append", default=[], help="source name (repeatable)")
     build.add_argument("--all", action="store_true", help="every registered source whose input exists")
     build.add_argument("overrides", nargs="*", help="<source>.<param>=<value>, e.g. wilddeepfake.frames_per_sequence=16")
+
+    extract = sub.add_parser("extract", help="extract aligned face crops and the extractor manifest from raw videos")
+    extract.add_argument("--config", required=True)
+    extract.add_argument("--dataset", action="append", default=[], required=True, help="dataset name (repeatable)")
+    extract.add_argument("--output-root", default=None, help="where faces/masks/manifests go (default: paths.processed)")
+    extract.add_argument("overrides", nargs="*", help="a.b.c=value")
 
     for name, phase in _FUTURE.items():
         stub = sub.add_parser(name, help=f"not implemented yet (phase {phase})")
@@ -71,6 +76,34 @@ def _build_manifest(args: argparse.Namespace) -> int:
     return 0
 
 
+def _extract(args: argparse.Namespace) -> int:
+    import dataclasses
+    from pathlib import Path
+
+    from phdnet.config.schema import ConfigError, validate_config
+    from phdnet.extract.config import ExtractConfig
+    from phdnet.extract.detect import build_detector
+    from phdnet.extract.jobs import JOB_SOURCES
+    from phdnet.extract.run import extract_dataset
+
+    paths = ProjectPaths.from_env()
+    if args.output_root is not None:
+        paths = dataclasses.replace(paths, processed=Path(args.output_root).expanduser().resolve())
+    try:
+        config = validate_config(ExtractConfig, load_config(args.config, args.overrides))
+        unknown = [name for name in args.dataset if name not in JOB_SOURCES]
+        if unknown:
+            raise KeyError(f"unknown dataset {unknown}; available: {', '.join(JOB_SOURCES.names())}")
+        detector = build_detector(config, paths)
+        for name in dict.fromkeys(args.dataset):
+            result = extract_dataset(name, config, paths, detector)
+            sys.stdout.write(f"{name}: {result.entry_count} entries -> {result.manifest_path}\n")
+    except (ConfigError, KeyError, FileNotFoundError) as exc:
+        sys.stderr.write(f"extract: {exc}\n")
+        return 1
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     if args.command == "config":
@@ -82,6 +115,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if args.command == "build-manifest":
         return _build_manifest(args)
+    if args.command == "extract":
+        return _extract(args)
     sys.stderr.write(f"{args.command}: not implemented yet (phase {_FUTURE[args.command]})\n")
     return 2
 
