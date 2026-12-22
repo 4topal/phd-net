@@ -6,7 +6,7 @@ import pytest
 
 from phdnet.config import ConfigError, load_config, validate_config
 from phdnet.losses import LossConfig
-from phdnet.models import Meso4Config, ModelConfig, parse_model_config
+from phdnet.models import ModelConfig, parse_model_config
 from phdnet.models.checkpoint import config_from_legacy
 
 CONFIGS = Path(__file__).resolve().parents[2] / "configs"
@@ -22,7 +22,7 @@ def test_every_model_yaml_resolves_and_is_listed():
     names = {path.stem for path in (CONFIGS / "model").glob("*.yaml")}
     assert names == {
         "full", "no_qpc", "no_lfg", "no_dfsc", "classical_freq", "monochrome_pc",
-        "no_freqdrop", "no_her", "no_edge_guide", "baseline", "meso4",
+        "no_freqdrop", "no_her", "no_edge_guide", "baseline",
     }
     for name in names:
         model_yaml(name)
@@ -47,9 +47,8 @@ def test_yaml_matches_the_legacy_mapping(name, mode, flags):
     assert model_yaml(name).weights_from_file() == config_from_legacy({**LEGACY_ARGS, **flags}, mode)
 
 
-def test_no_ccm_is_the_full_network_and_meso4_maps_to_its_own_config():
+def test_no_ccm_is_the_full_network():
     assert config_from_legacy(LEGACY_ARGS, "no_ccm") == config_from_legacy(LEGACY_ARGS, "full")
-    assert config_from_legacy({**LEGACY_ARGS, "model": "meso4"}, "full") == Meso4Config()
 
 
 def test_legacy_mapping_rejects_unknown_values():

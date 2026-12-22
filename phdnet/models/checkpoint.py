@@ -16,11 +16,9 @@ import torch
 import torch.nn as nn
 
 from phdnet.models.config import (
-    AnyModelConfig,
     ClassicalConfig,
     FusionConfig,
     LFGConfig,
-    Meso4Config,
     ModelConfig,
     parse_model_config,
 )
@@ -46,18 +44,16 @@ _LEGACY_MODES: dict[str, dict[str, Any]] = {
 @dataclass
 class LoadedCheckpoint:
     model: nn.Module
-    config: AnyModelConfig
+    config: ModelConfig
     meta: dict[str, Any]
 
 
-def config_from_legacy(args: Mapping[str, Any], ablation_mode: str) -> AnyModelConfig:
+def config_from_legacy(args: Mapping[str, Any], ablation_mode: str) -> ModelConfig:
     """Model config of a ``train_v3`` run, from its stored command line arguments.
 
     ``pretrained`` is False because the weights come from the checkpoint file.
     """
     family = args["model"]
-    if family == "meso4":
-        return Meso4Config()
     if family != "phdnet":
         raise ValueError(f"unknown legacy model '{family}'")
     if ablation_mode not in _LEGACY_MODES:
@@ -111,13 +107,13 @@ def save_checkpoint(path: str | Path, model: nn.Module, meta: Mapping[str, Any] 
         tmp.unlink(missing_ok=True)
 
 
-def _read_current(data: dict[str, Any], path: str | Path) -> tuple[AnyModelConfig, dict[str, Any]]:
+def _read_current(data: dict[str, Any], path: str | Path) -> tuple[ModelConfig, dict[str, Any]]:
     if data["format"] != FORMAT_NAME or data.get("version") != FORMAT_VERSION:
         raise ValueError(f"{path}: unsupported checkpoint format {data['format']!r} v{data.get('version')!r}")
     return parse_model_config(data["model_config"]), dict(data["meta"])
 
 
-def _read_legacy(data: dict[str, Any], path: str | Path) -> tuple[AnyModelConfig, dict[str, Any]]:
+def _read_legacy(data: dict[str, Any], path: str | Path) -> tuple[ModelConfig, dict[str, Any]]:
     missing = [key for key in ("args", "ablation_mode") if key not in data]
     if missing:
         raise ValueError(f"{path}: legacy checkpoint lacks {', '.join(missing)}")

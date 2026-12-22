@@ -91,23 +91,11 @@ class ModelConfig(StrictModel):
         return self.model_copy(update={"backbone": self.backbone.model_copy(update={"pretrained": False})})
 
 
-class Meso4Config(StrictModel):
-    kind: Literal["meso4"] = "meso4"
-    image_size: int = Field(224, gt=0, multiple_of=32)
-    dropout: float = Field(0.5, ge=0.0, lt=1.0)
-
-    def weights_from_file(self) -> Meso4Config:
-        return self
-
-
-AnyModelConfig = ModelConfig | Meso4Config
-
 MODEL_CONFIGS: Registry[type[StrictModel]] = Registry("model kind")
 MODEL_CONFIGS.register("phdnet")(ModelConfig)
-MODEL_CONFIGS.register("meso4")(Meso4Config)
 
 
-def parse_model_config(data: dict[str, Any]) -> AnyModelConfig:
+def parse_model_config(data: dict[str, Any]) -> ModelConfig:
     if "kind" not in data:
         raise ConfigError(f"model config needs a 'kind' key; available: {', '.join(MODEL_CONFIGS.names())}")
     return validate_config(MODEL_CONFIGS.get(data["kind"]), data)

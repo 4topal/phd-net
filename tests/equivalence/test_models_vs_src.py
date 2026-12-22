@@ -13,11 +13,9 @@ import pytest
 import torch
 
 from phdnet.losses import CompositeLoss, LossConfig
-from phdnet.models import Meso4Config, build_model
+from phdnet.models import build_model
 from phdnet.models.checkpoint import config_from_legacy
-from src.mesonet import Meso4
 from src.phasefreq_net import PHDNet, PHDNetMultiTaskLoss
-from src_v3.train_v3 import _Meso4Wrapper
 
 huggingface_hub.constants.HF_HUB_OFFLINE = True
 
@@ -220,22 +218,3 @@ def test_pretrained_initialisation(name):
     old, new = build_pair(name, pretrained=True)
     assert old.backbone_pretrained
     assert_same_tensors(old.state_dict(), new.state_dict())
-
-
-def test_meso4():
-    torch.manual_seed(42)
-    old = _Meso4Wrapper(Meso4())
-    torch.manual_seed(42)
-    new = build_model(Meso4Config())
-    assert_same_tensors(old.state_dict(), new.state_dict())
-    x = images(4)
-    for training in (True, False):
-        old.train(training), new.train(training)
-        torch.manual_seed(7)
-        a = old(x)
-        torch.manual_seed(7)
-        b = new(x)
-        assert_same_outputs(a, b)
-        a["logits"].sum().backward(), b.logits.sum().backward()
-        assert_same_tensors({k: p.grad for k, p in old.named_parameters()}, {k: p.grad for k, p in new.named_parameters()})
-        assert_same_tensors(dict(old.named_buffers()), dict(new.named_buffers()))

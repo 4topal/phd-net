@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import pytest
 import torch
 
-from phdnet.models import Meso4Config, ModelConfig, build_model
+from phdnet.models import ModelConfig, build_model
 from phdnet.models.checkpoint import load_checkpoint, save_checkpoint
 
 LEGACY_ARGS = {"model": "phdnet", "ablation": "full", "freq_drop_prob": 0.2, "disable_her": False,
@@ -37,14 +37,6 @@ def test_round_trip(tmp_path, model):
     assert not loaded.model.training
     same_state(loaded.model, model)
     assert not list(tmp_path.glob("*.tmp"))
-
-
-def test_meso4_round_trip(tmp_path):
-    meso = build_model(Meso4Config())
-    save_checkpoint(tmp_path / "meso.pt", meso)
-    loaded = load_checkpoint(tmp_path / "meso.pt")
-    assert loaded.config == Meso4Config()
-    same_state(loaded.model, meso)
 
 
 def test_legacy_checkpoint(tmp_path, model):

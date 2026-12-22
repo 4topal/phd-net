@@ -31,9 +31,6 @@ def test_output_shapes(name, batch):
         unmasked = model(batch, compute_mask=False)
     assert out.logits.shape == (2, 1)
     assert unmasked.mask_logits is None
-    if name == "meso4":
-        assert all(v is None for v in (out.embedding, out.mask_logits, out.her_global, out.fused_14, out.pooled))
-        return
     baseline = name == "baseline"
     assert out.embedding.shape == (2, 256 if baseline else 128)
     assert out.pooled.shape == (2, out.fused_14.shape[1])
@@ -69,7 +66,7 @@ def test_pretrained_failure_raises_instead_of_using_random_weights(monkeypatch):
 
 
 def test_registries_list_the_parts():
-    assert MODEL_BUILDERS.names() == ["meso4", "phdnet"]
+    assert MODEL_BUILDERS.names() == ["phdnet"]
     assert PHASE_ESTIMATORS.names() == ["monochrome", "quaternion"]
     assert FREQUENCY_PATHS.names() == ["classical", "lfg", "zero"]
     with pytest.raises(KeyError, match="available"):
