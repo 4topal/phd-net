@@ -60,13 +60,20 @@ def test_overrides_and_trial_runs(v3):
     assert {t.config.num_workers for t in tasks} == {6} and {t.config.max_frames for t in tasks} == {64}
 
 
+def test_overrides_may_follow_an_option_with_several_values(tmp_path, capsys):
+    out = f"output={tmp_path.as_posix()}"
+    assert measure.main(["--list", "--stages", "ffpp", "--models", "16_baseline", out]) == 0
+    listed = capsys.readouterr().out
+    assert "ffpp / 16_baseline / ffpp_c40" in listed and "0 of 3 scored" in listed and "cross" not in listed
+
+
 def test_unknown_names_are_rejected(v3):
     config, _ = v3
     data = config.model_dump()
     with pytest.raises(ConfigError, match="unknown models"):
         validate_config(MeasureConfig, {**data, "seeds": ["nope"]})
-    data["stages"]["cross"]["only"] = ["celebdf_v2"]
-    with pytest.raises(ConfigError, match="celebdf_v2"):
+    data["stages"]["cross"]["only"] = ["ffpp_c23_train"]
+    with pytest.raises(ConfigError, match="ffpp_c23_train"):
         plan(validate_config(MeasureConfig, data), ProjectPaths.from_env())
 
 

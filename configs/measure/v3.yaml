@@ -37,8 +37,7 @@ models:
 # Thresholds and temperatures come from FF++ val and stay fixed for every test set.
 calibration: {config: configs/eval/val.yaml, folder: val}
 
-# DFD is last: it holds about half of all frames. Celeb-DF v2 joins `cross` once its missing videos are there
-# (add `- {catalog: celebdf_v2, masks: none}` to configs/eval/cross_dataset.yaml and the name to `only`).
+# DFD is last: it holds about half of all frames.
 stages:
   ffpp:
     config: configs/eval/ffpp_test.yaml
@@ -64,6 +63,11 @@ stages:
       - 14_no_edge_guide
       - 15_bce_dice
       - 16_baseline
+  celebdf:
+    config: configs/eval/cross_dataset.yaml
+    folder: test
+    only: [celebdf_v2]
+    models: *trained
   masks:                      # localization baselines, only where ground-truth masks exist
     config: configs/eval/ffpp_test.yaml
     folder: test

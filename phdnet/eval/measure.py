@@ -231,6 +231,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--max-frames", type=int, default=None, help="trial run; give another output=<folder>")
     parser.add_argument("overrides", nargs="*", help="a.b.c=value, e.g. predict.num_workers=6")
     args = parser.parse_intermixed_args(argv)
+    for option in ("stages", "models"):  # `--stages ffpp a.b=1`: argparse hands the override to --stages
+        values = getattr(args, option)
+        if values is not None:
+            args.overrides += [v for v in values if "=" in v]
+            setattr(args, option, [v for v in values if "=" not in v])
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%Y-%m-%d %H:%M:%S")
     paths = ProjectPaths.from_env()
     try:

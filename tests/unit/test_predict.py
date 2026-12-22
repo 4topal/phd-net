@@ -246,7 +246,7 @@ def test_shipped_configs_are_valid(name):
     if name == "cross_dataset":
         listed = {run.catalog for run in config.runs}
         train_or_val = {n for n in catalog.names() if n.endswith(("_train", "_val"))}
-        assert listed == set(catalog.names()) - train_or_val - {"ffpp_c23", "ffpp_c40", "celebdf_v2"}
+        assert listed == set(catalog.names()) - train_or_val - {"ffpp_c23", "ffpp_c40"}
 
 
 def test_shipped_blind_mask_config_is_valid():

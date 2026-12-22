@@ -1,9 +1,9 @@
 # Every other benchmark of the catalog; one folder per benchmark under <output>.
-# celebdf_v2 is left out: there is no data for it yet.
 # Masks are summarised where evaluate_v3 computed pixel metrics (MASKED_BENCHMARKS).
 extends: base.yaml
 masks: summary
 runs:
+  - {catalog: celebdf_v2, masks: none}
   - {catalog: faceshifter_c23, masks: none}
   - {catalog: faceshifter_c40, masks: none}
   - {catalog: dfd_c23}
