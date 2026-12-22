@@ -1,0 +1,14 @@
+# H.264 CRF sweep of docs/phdnet_benchmark_protokolu.md section 5. src_v3 used other levels
+# (CRF_SWEEP_LEVELS 0,18,23,32,40). Needs the ffmpeg binary, which the container does not have yet:
+# the run fails up front instead of reporting clean images as robust.
+# Compare with the clean run of robustness.yaml (same frames).
+extends: base.yaml
+catalog: ffpp_c23
+max_frames: 2000
+max_embeddings: 0
+runs:
+  - {name: h264_crf0, perturbation: {kind: h264_crf, crf: 0}}
+  - {name: h264_crf23, perturbation: {kind: h264_crf, crf: 23}}
+  - {name: h264_crf30, perturbation: {kind: h264_crf, crf: 30}}
+  - {name: h264_crf35, perturbation: {kind: h264_crf, crf: 35}}
+  - {name: h264_crf40, perturbation: {kind: h264_crf, crf: 40}}

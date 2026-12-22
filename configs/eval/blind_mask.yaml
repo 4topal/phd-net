@@ -1,0 +1,9 @@
+# Blind_Center_Mask baseline (protocol section 4): mean of 500 seeded FF++ train masks of DF/F2F/FS.
+#   phdnet blind-mask --out <file>.npy
+# For c40: filters.compressions=[c40]
+catalog: ffpp_c23_train
+filters: {}
+manipulations: [Deepfakes, Face2Face, FaceSwap, DeepFakeDetection]
+count: 500
+seed: 42
+input_size: 224

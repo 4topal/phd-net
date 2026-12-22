@@ -26,9 +26,10 @@ part pipeline $T $E/test_pipeline_vs_src_v3.py & PIDS+=($!)
 part catalog_ffpp $T $E/test_catalog_vs_src_v3.py -k "$CATALOG_A" & PIDS+=($!)
 part catalog_rest $T $E/test_catalog_vs_src_v3.py -k "not ($CATALOG_A)" & PIDS+=($!)
 wait_all
-part light $T tests/unit $E/test_paths.py $E/test_reference_untouched.py & PIDS+=($!)
+part light $T tests/unit $E/test_paths.py $E/test_reference_untouched.py $E/test_metrics_vs_src_v3.py & PIDS+=($!)
 part extract -Gpu $T $E/test_extract_vs_src_v3.py $E/test_models_gpu.py & PIDS+=($!)
 part models $T $E/test_models_vs_src.py & PIDS+=($!)
+part predict $T $E/test_predict_vs_src_v3.py & PIDS+=($!)
 part checkpoints $T $E/test_checkpoints.py & PIDS+=($!)
 wait_all
 exit $FAILED

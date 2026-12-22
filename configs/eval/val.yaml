@@ -1,0 +1,4 @@
+# FF++ validation split: the input of calibration (temperatures, thresholds). Writes <output>/ffpp_c23_val.
+extends: base.yaml
+runs:
+  - catalog: ffpp_c23_val

@@ -1,0 +1,39 @@
+# DeeperForensics-style robustness suite on FF++ c23 test, 2000 evenly spaced frames, levels of
+# src_v3 config_v3.PERTURBATION_PARAMS. Writes <output>/clean and <output>/<kind>_l<level>.
+# seed_tag reproduces the src_v3 noise ("<code><level index>"). Video compression: robustness_crf.yaml.
+extends: base.yaml
+catalog: ffpp_c23
+max_frames: 2000
+max_embeddings: 0
+runs:
+  - {name: clean}
+  - {name: saturation_l1, perturbation: {kind: saturation, factor: 0.4}}
+  - {name: saturation_l2, perturbation: {kind: saturation, factor: 0.3}}
+  - {name: saturation_l3, perturbation: {kind: saturation, factor: 0.2}}
+  - {name: saturation_l4, perturbation: {kind: saturation, factor: 0.1}}
+  - {name: saturation_l5, perturbation: {kind: saturation, factor: 0.0}}
+  - {name: contrast_l1, perturbation: {kind: contrast, factor: 0.85}}
+  - {name: contrast_l2, perturbation: {kind: contrast, factor: 0.725}}
+  - {name: contrast_l3, perturbation: {kind: contrast, factor: 0.6}}
+  - {name: contrast_l4, perturbation: {kind: contrast, factor: 0.475}}
+  - {name: contrast_l5, perturbation: {kind: contrast, factor: 0.35}}
+  - {name: blockwise_l1, perturbation: {kind: blockwise, count: 16, seed_tag: BW0}}
+  - {name: blockwise_l2, perturbation: {kind: blockwise, count: 32, seed_tag: BW1}}
+  - {name: blockwise_l3, perturbation: {kind: blockwise, count: 48, seed_tag: BW2}}
+  - {name: blockwise_l4, perturbation: {kind: blockwise, count: 64, seed_tag: BW3}}
+  - {name: blockwise_l5, perturbation: {kind: blockwise, count: 80, seed_tag: BW4}}
+  - {name: gaussian_noise_l1, perturbation: {kind: gaussian_noise, variance: 0.001, seed_tag: GNC0}}
+  - {name: gaussian_noise_l2, perturbation: {kind: gaussian_noise, variance: 0.002, seed_tag: GNC1}}
+  - {name: gaussian_noise_l3, perturbation: {kind: gaussian_noise, variance: 0.005, seed_tag: GNC2}}
+  - {name: gaussian_noise_l4, perturbation: {kind: gaussian_noise, variance: 0.01, seed_tag: GNC3}}
+  - {name: gaussian_noise_l5, perturbation: {kind: gaussian_noise, variance: 0.05, seed_tag: GNC4}}
+  - {name: gaussian_blur_l1, perturbation: {kind: gaussian_blur, kernel: 7}}
+  - {name: gaussian_blur_l2, perturbation: {kind: gaussian_blur, kernel: 9}}
+  - {name: gaussian_blur_l3, perturbation: {kind: gaussian_blur, kernel: 13}}
+  - {name: gaussian_blur_l4, perturbation: {kind: gaussian_blur, kernel: 17}}
+  - {name: gaussian_blur_l5, perturbation: {kind: gaussian_blur, kernel: 21}}
+  - {name: jpeg_l1, perturbation: {kind: jpeg, quality: 80}}
+  - {name: jpeg_l2, perturbation: {kind: jpeg, quality: 65}}
+  - {name: jpeg_l3, perturbation: {kind: jpeg, quality: 50}}
+  - {name: jpeg_l4, perturbation: {kind: jpeg, quality: 35}}
+  - {name: jpeg_l5, perturbation: {kind: jpeg, quality: 20}}

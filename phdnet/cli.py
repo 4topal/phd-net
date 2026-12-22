@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 import sys
 from collections.abc import Sequence
 
@@ -9,11 +10,15 @@ import yaml
 from phdnet.config.load import load_config
 from phdnet.paths import ProjectPaths
 
+# subcommand -> module whose main(argv) parses the rest of the command line itself
+_DELEGATED = {
+    "metrics": ("phdnet.eval.evaluate", "compute metrics from prediction files"),
+    "calibrate": ("phdnet.eval.calibrate", "temperatures and thresholds from validation predictions"),
+    "report": ("phdnet.eval.report", "turn metric files into tables"),
+}
+
 # subcommand -> phase that implements it
 _FUTURE = {
-    "predict": "P4",
-    "metrics": "P4",
-    "report": "P4",
     "xai": "P5",
     "profile": "P5",
     "train": "P6",
@@ -42,6 +47,18 @@ def _build_parser() -> argparse.ArgumentParser:
     extract.add_argument("--dataset", action="append", default=[], required=True, help="dataset name (repeatable)")
     extract.add_argument("--output-root", default=None, help="where faces/masks/manifests go (default: paths.processed)")
     extract.add_argument("overrides", nargs="*", help="a.b.c=value")
+
+    predict = sub.add_parser("predict", help="score catalog selections and write prediction files")
+    predict.add_argument("--config", required=True)
+    predict.add_argument("overrides", nargs="*", help="a.b.c=value, e.g. scorer.checkpoint=... output=...")
+
+    blind = sub.add_parser("blind-mask", help="mean training mask of the Blind_Center_Mask baseline")
+    blind.add_argument("--config", default="configs/eval/blind_mask.yaml")
+    blind.add_argument("--out", default=None, help="output .npy (same as output=...)")
+    blind.add_argument("overrides", nargs="*", help="a.b.c=value")
+
+    for name, (_, description) in _DELEGATED.items():
+        sub.add_parser(name, help=description)  # listed in --help; main() forwards before parsing
 
     for name, phase in _FUTURE.items():
         stub = sub.add_parser(name, help=f"not implemented yet (phase {phase})")
@@ -104,7 +121,49 @@ def _extract(args: argparse.Namespace) -> int:
     return 0
 
 
+def _predict(args: argparse.Namespace) -> int:
+    import logging
+
+    from phdnet.config.schema import ConfigError, validate_config
+    from phdnet.data.catalog import CatalogError
+    from phdnet.data.schema import ManifestError
+    from phdnet.eval.perturb import PerturbationError
+    from phdnet.eval.predict import PredictConfig, PredictError, predict
+
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    try:
+        config = validate_config(PredictConfig, load_config(args.config, args.overrides))
+        folder = predict(config, ProjectPaths.from_env())
+    except (ConfigError, CatalogError, ManifestError, PredictError, PerturbationError, KeyError, FileNotFoundError) as exc:
+        sys.stderr.write(f"predict: {exc}\n")
+        return 1
+    sys.stdout.write(f"predictions in {folder}\n")
+    return 0
+
+
+def _blind_mask(args: argparse.Namespace) -> int:
+    from phdnet.config.schema import ConfigError, validate_config
+    from phdnet.data.catalog import CatalogError
+    from phdnet.eval.blind_mask import BlindMaskConfig, build_blind_mask
+
+    overrides = list(args.overrides)
+    try:
+        data = load_config(args.config, overrides)
+        if args.out is not None:
+            data["output"] = args.out
+        out = build_blind_mask(validate_config(BlindMaskConfig, data), ProjectPaths.from_env())
+    except (ConfigError, CatalogError, ValueError, FileNotFoundError) as exc:
+        sys.stderr.write(f"blind-mask: {exc}\n")
+        return 1
+    sys.stdout.write(f"blind mask -> {out}\n")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] in _DELEGATED:
+        # argparse cannot forward leading options to another parser, so these bypass it.
+        return importlib.import_module(_DELEGATED[argv[0]][0]).main(argv[1:])
     args = _build_parser().parse_args(argv)
     if args.command == "config":
         resolved = load_config(args.config, args.overrides)
@@ -117,6 +176,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _build_manifest(args)
     if args.command == "extract":
         return _extract(args)
+    if args.command == "predict":
+        return _predict(args)
+    if args.command == "blind-mask":
+        return _blind_mask(args)
     sys.stderr.write(f"{args.command}: not implemented yet (phase {_FUTURE[args.command]})\n")
     return 2
 

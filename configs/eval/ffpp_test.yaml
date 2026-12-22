@@ -1,0 +1,5 @@
+# FF++ official test split. Writes <output>/ffpp_c23 and <output>/ffpp_c40.
+extends: base.yaml
+runs:
+  - catalog: ffpp_c23
+  - catalog: ffpp_c40
