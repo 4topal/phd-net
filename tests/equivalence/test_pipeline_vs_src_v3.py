@@ -20,6 +20,7 @@ from phdnet.data.dataset import DatasetConfig, FrameDataset, RealOnRealDataset
 from phdnet.data.sampler import BalancedBatchSampler
 from phdnet.data.schema import record_from_legacy_item
 from phdnet.paths import ProjectPaths
+from tests.legacy_io import warm_processed
 
 pytestmark = pytest.mark.equivalence
 
@@ -42,6 +43,7 @@ def legacy():
 
 @pytest.fixture(scope="module")
 def ffpp_train(legacy, paths):
+    warm_processed(legacy, paths.processed, "ffpp")
     items, _ = legacy.load_ffpp_v3_items("train", ["c23"])
     if not items:
         pytest.skip("FF++ c23 train items unavailable")
@@ -50,6 +52,7 @@ def ffpp_train(legacy, paths):
 
 @pytest.fixture(scope="module")
 def ffpp_test(legacy, paths):
+    warm_processed(legacy, paths.processed, "ffpp")
     items, _ = legacy.load_ffpp_v3_items("test", ["c23"])
     if not items:
         pytest.skip("FF++ c23 test items unavailable")
@@ -202,6 +205,7 @@ def test_sampler_matches(legacy, ffpp_train, paths, seed, sbi_mode):
 
 
 def _load(legacy, name):
+    warm_processed(legacy, ProjectPaths.from_env().processed, "ffiw10k" if "ffiw" in name[0] else "dfd")
     items, _ = getattr(legacy, name[0])(*name[1])
     if not items:
         pytest.skip(f"{name[0]} returned no items")

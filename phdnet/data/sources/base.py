@@ -14,6 +14,7 @@ from phdnet.data.schema import FrameRecord, split_root
 from phdnet.paths import ProjectPaths
 from phdnet.registry import Registry
 from phdnet.utils.hashing import sha256_file
+from phdnet.utils.listing import list_folders
 
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp")
 _EXAMPLES = 5
@@ -81,11 +82,8 @@ def list_images(directory: str) -> list[str]:
     """Image files directly inside ``directory``, normalised and naturally sorted."""
     if not directory or not os.path.isdir(directory):
         return []
-    files = []
-    for name in os.listdir(directory):
-        full = os.path.join(directory, name)
-        if os.path.isfile(full) and is_image(name):
-            files.append(os.path.normpath(full))
+    with os.scandir(directory) as entries:
+        files = [os.path.normpath(os.path.join(directory, e.name)) for e in entries if is_image(e.name) and e.is_file()]
     files.sort(key=natural_key)
     return files
 
@@ -127,15 +125,11 @@ def find_listed(container: Mapping[str, Any], keys: Sequence[str]) -> list[Any] 
 
 def missing_files(files: Iterable[str]) -> list[str]:
     """Files that do not exist, checked through one directory listing per folder."""
-    listings: dict[str, frozenset[str] | None] = {}
+    files = list(files)
+    listings = list_folders(os.path.dirname(file) for file in files)
     missing = []
     for file in files:
         parent, name = os.path.split(file)
-        if parent not in listings:
-            try:
-                listings[parent] = frozenset(os.listdir(parent))
-            except OSError:
-                listings[parent] = None
         listing = listings[parent]
         if listing is None or name not in listing:
             missing.append(file)

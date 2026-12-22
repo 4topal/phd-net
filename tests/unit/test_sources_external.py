@@ -233,3 +233,12 @@ def test_dolos_empty_is_an_error(paths):
     paths.dolos.mkdir(parents=True)
     with pytest.raises(SourceError, match="no DOLOS images"):
         SOURCES.get("dolos")().convert(paths)
+
+
+def test_df40_json_search_skips_image_folders(tmp_path):
+    from phdnet.data.sources.df40 import find_json_files
+
+    for rel in ("dataset_json-1/dataset_json/simswap_ff.json", "SimSwap/dataset_json/hidden.json", "dataset_json-1/other/x.json"):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("{}", encoding="utf-8")
+    assert list(find_json_files(str(tmp_path))) == ["simswap_ff.json"]

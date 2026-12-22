@@ -14,9 +14,11 @@ from pathlib import Path
 import pytest
 
 from phdnet.data.catalog import Catalog
+from phdnet.data.sources.df40 import find_json_files
 from phdnet.data.schema import record_from_legacy_item
 from phdnet.data.splits import FfppSplits
 from phdnet.paths import ProjectPaths
+from tests.legacy_io import threaded_walk, warm_listings, warm_processed
 
 pytestmark = pytest.mark.slow
 
@@ -121,6 +123,21 @@ def _call_table(ds, cfg, paths):
     }
 
 
+_PROCESSED = {"faceshifter": ("ffpp", "faceshifter"), "real_on_real": ("ffpp",), "dfd_maskguided": ("dfd", "dfd_maskguided")}
+
+
+def _legacy_items(name: str, ds, cfg, paths, catalog) -> tuple[list[dict], str | None]:
+    """Items of the src_v3 loader call for a catalog entry, with threaded folder listings."""
+    base = name.removesuffix("_train").removesuffix("_val").removesuffix("_c23").removesuffix("_c40").removesuffix("_v2")
+    sets = _PROCESSED.get(base, (base,) if base in ("ffpp", *V3_SETS) else ())
+    warm_processed(ds, paths.processed, *sets)
+    if base in ("dfdc", "dfdcp"):
+        warm_listings(ds, {str(r.face_file(paths).parent) for r in catalog.records(name)})
+    call, ffpp_split = _call_table(ds, cfg, paths)[name]
+    with threaded_walk():
+        return _items(call()), ffpp_split
+
+
 def test_every_catalog_entry_has_a_src_v3_call(ds, cfg, paths, catalog):
     assert sorted(_call_table(ds, cfg, paths)) == sorted(catalog.names())
 
@@ -133,17 +150,22 @@ ENTRIES = [
 
 
 @pytest.mark.parametrize("name", ENTRIES)
-def test_catalog_entry_equals_src_v3(name, ds, cfg, paths, catalog):
+def test_catalog_entry_equals_src_v3(name, ds, cfg, paths, catalog, monkeypatch):
     if name == "celebdf_v2" and not (paths.manifests / "celebdf.json").is_file():
         pytest.skip("celebdf manifest (extractor output for Celeb-DF) does not exist yet")
-    call, ffpp_split = _call_table(ds, cfg, paths)[name]
-    expected = _expected_records(paths, _items(call()), ffpp_split)
+    if name == "df40":
+        # src_v3 walks all ~45k DF40 image folders to find the one dataset_json folder (~20 min on the
+        # container's Windows mount). Only that search is replaced; the item loading stays src_v3's.
+        monkeypatch.setattr(ds, "_df40_json_files", find_json_files)
+    items, ffpp_split = _legacy_items(name, ds, cfg, paths, catalog)
+    expected = _expected_records(paths, items, ffpp_split)
     actual = catalog.records(name)
     print(f"\n[{name}] catalog={len(actual)} src_v3={len(expected)} real={sum(r.label == 0 for r in actual)} fake={sum(r.label == 1 for r in actual)}")
     _assert_same(actual, expected, name)
 
 
 def test_train_exclude_override_equals_src_v3(ds, cfg, paths, catalog):
+    warm_processed(ds, paths.processed, "ffpp")
     four = list(cfg.FFPP_MANIPULATIONS)
     for excluded in (["NeuralTextures"], ["NeuralTextures", "FaceSwap"]):
         items = _items(ds.load_ffpp_v3_items(split="train", compressions=["c23"], manipulations=four, exclude_manipulations=excluded, processed_root=str(paths.processed)))

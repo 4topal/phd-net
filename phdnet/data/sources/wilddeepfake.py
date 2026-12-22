@@ -19,6 +19,7 @@ from phdnet.data.sources.base import (
     rel_to_root,
 )
 from phdnet.paths import ProjectPaths
+from phdnet.utils.listing import walk_tree
 
 
 class WildDeepfakeParams(SourceParams):
@@ -30,7 +31,7 @@ def find_sequences(base_dir: str) -> list[tuple[str, list[str]]]:
     if not base_dir or not os.path.isdir(base_dir):
         return []
     sequences = []
-    for dirpath, _dirnames, filenames in os.walk(base_dir):
+    for dirpath, _dirnames, filenames in walk_tree(base_dir):
         images = [name for name in filenames if is_image(name)]
         if images:
             full = sorted((os.path.normpath(os.path.join(dirpath, name)) for name in images), key=natural_key)

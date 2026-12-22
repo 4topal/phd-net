@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Whole test suite in the container as independent parallel parts (~5 min; needs the GPU and real data).
+# Usage: bash tests/run_all.sh [log folder]
+cd "$(dirname "$0")/.." || exit 1
+LOGS=${1:-outputs_v3/test_logs}
+mkdir -p "$LOGS"
+E=tests/equivalence
+CATALOG_A="ffpp or real_on_real or train or splits or every or faceshifter"
+FAILED=0
+PIDS=()
+part() {
+  local name=$1 start=$SECONDS; shift
+  powershell -ExecutionPolicy Bypass -File ./run.ps1 "$@" > "$LOGS/$name.log" 2>&1
+  local rc=$?
+  echo "$name rc=$rc $((SECONDS - start))s: $(grep -E '^[0-9]+ (passed|failed)|^=.* (passed|failed|error)' "$LOGS/$name.log" | tail -1)"
+  return $rc
+}
+T="tests/run_pytest.py -q -p no:cacheprovider"
+part light $T tests/unit $E/test_paths.py $E/test_reference_untouched.py & PIDS+=($!)
+part extract -Gpu $T $E/test_extract_vs_src_v3.py & PIDS+=($!)
+part manifests $T $E/test_manifests_current.py & PIDS+=($!)
+part pipeline $T $E/test_pipeline_vs_src_v3.py & PIDS+=($!)
+part catalog_ffpp $T $E/test_catalog_vs_src_v3.py -k "$CATALOG_A" & PIDS+=($!)
+part catalog_rest $T $E/test_catalog_vs_src_v3.py -k "not ($CATALOG_A)" & PIDS+=($!)
+for pid in "${PIDS[@]}"; do wait "$pid" || FAILED=1; done
+exit $FAILED

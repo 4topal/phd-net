@@ -17,6 +17,7 @@ from phdnet.data.sources.base import (
     rel_to_root,
 )
 from phdnet.paths import ProjectPaths
+from phdnet.utils.listing import walk_tree
 
 
 class DolosParams(SourceParams):
@@ -29,7 +30,7 @@ def build_mask_index(mask_dirs: list[str]) -> dict[str, str]:
     for mask_dir in mask_dirs:
         if not mask_dir or not os.path.isdir(mask_dir):
             continue
-        for dirpath, _dirnames, filenames in os.walk(mask_dir):
+        for dirpath, _dirnames, filenames in walk_tree(mask_dir):
             for name in sorted(filenames):
                 if is_image(name):
                     stem = os.path.splitext(name)[0]

@@ -21,6 +21,7 @@ from phdnet.data.sources.base import (
     rel_to_root,
 )
 from phdnet.paths import ProjectPaths
+from phdnet.utils.listing import walk_tree
 
 DF40_METHOD_CATEGORIES: dict[str, list[str]] = {
     "FS": ["blendface", "deepfacelab", "e4s", "facedancer", "faceswap", "fsgan", "inswap", "mobileswap", "simswap", "uniface"],
@@ -40,9 +41,16 @@ class Df40Params(SourceParams):
 
 
 def find_json_files(root: str) -> dict[str, str]:
-    """Lower-cased file name -> path of every ``*.json`` inside a folder named ``dataset_json``."""
+    """Lower-cased file name -> path of every ``*.json`` inside a folder named ``dataset_json``.
+
+    The per-method image folders are not searched: they hold tens of thousands of directories, and
+    walking them took ~20 minutes on the container's Windows mount.
+    """
+    image_dirs = {REAL_DIR_NAME, *(m.lower() for names in DF40_METHOD_CATEGORIES.values() for m in names)}
     files: dict[str, str] = {}
-    for dirpath, _dirnames, filenames in os.walk(root):
+    for dirpath, dirnames, filenames in os.walk(root):
+        if dirpath == root:
+            dirnames[:] = [d for d in dirnames if d.lower() not in image_dirs]
         if os.path.basename(dirpath).lower() != "dataset_json":
             continue
         for name in filenames:
@@ -66,8 +74,7 @@ class SuffixIndex:
 
     def __init__(self, base_dir: str) -> None:
         self.by_tail: dict[tuple[str, str], list[str]] = {}
-        for dirpath, dirnames, filenames in os.walk(base_dir):
-            dirnames[:] = [d for d in dirnames if d.lower() not in SKIP_DIRS]
+        for dirpath, _dirnames, filenames in walk_tree(base_dir, skip=SKIP_DIRS):
             parent = os.path.basename(dirpath).lower()
             for name in filenames:
                 if is_image(name):
