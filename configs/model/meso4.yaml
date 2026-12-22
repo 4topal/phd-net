@@ -1,0 +1,4 @@
+# A different architecture family, so it does not extend full.yaml.
+kind: meso4
+image_size: 224
+dropout: 0.5

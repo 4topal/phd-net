@@ -1,0 +1,3 @@
+extends: default.yaml
+lambda_rrr: 0.0
+lambda_weak_mask: 0.0

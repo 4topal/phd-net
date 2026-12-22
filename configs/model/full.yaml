@@ -1,0 +1,9 @@
+# Full PHD-Net. The other model files state only what differs from this one.
+kind: phdnet
+backbone: {name: edgenext_x_small, pretrained: true, drop_path_rate: 0.1}
+phase: quaternion
+frequency: {kind: lfg, freq_drop_prob: 0.2, disable_her: false, low_max: 3, mid_max: 8}
+fusion: {cross_gating: true}
+contrastive: {embed_dim: 128}
+localization: {edge_guide: true}
+dropout: 0.2

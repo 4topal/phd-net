@@ -1,0 +1,2 @@
+extends: full.yaml
+frequency: null  # DFSC stays; its frequency input is zero

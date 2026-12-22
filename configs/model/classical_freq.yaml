@@ -1,0 +1,3 @@
+# Going through no_lfg.yaml replaces the lfg block instead of merging its keys into this one.
+extends: [full.yaml, no_lfg.yaml]
+frequency: {kind: classical, low_max: 3, mid_max: 8}

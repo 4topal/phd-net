@@ -1,0 +1,2 @@
+extends: default.yaml
+lambda_ccm: 0.0

@@ -16,11 +16,19 @@ part() {
   return $rc
 }
 T="tests/run_pytest.py -q -p no:cacheprovider"
-part light $T tests/unit $E/test_paths.py $E/test_reference_untouched.py & PIDS+=($!)
-part extract -Gpu $T $E/test_extract_vs_src_v3.py & PIDS+=($!)
+wait_all() {
+  for pid in "${PIDS[@]}"; do wait "$pid" || FAILED=1; done
+  PIDS=()
+}
+# Two waves: all parts at once run the container VM out of memory (each data part loads whole manifests).
 part manifests $T $E/test_manifests_current.py & PIDS+=($!)
 part pipeline $T $E/test_pipeline_vs_src_v3.py & PIDS+=($!)
 part catalog_ffpp $T $E/test_catalog_vs_src_v3.py -k "$CATALOG_A" & PIDS+=($!)
 part catalog_rest $T $E/test_catalog_vs_src_v3.py -k "not ($CATALOG_A)" & PIDS+=($!)
-for pid in "${PIDS[@]}"; do wait "$pid" || FAILED=1; done
+wait_all
+part light $T tests/unit $E/test_paths.py $E/test_reference_untouched.py & PIDS+=($!)
+part extract -Gpu $T $E/test_extract_vs_src_v3.py $E/test_models_gpu.py & PIDS+=($!)
+part models $T $E/test_models_vs_src.py & PIDS+=($!)
+part checkpoints $T $E/test_checkpoints.py & PIDS+=($!)
+wait_all
 exit $FAILED
