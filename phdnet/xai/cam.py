@@ -40,12 +40,14 @@ def gradcam(act: torch.Tensor, grad: torch.Tensor) -> torch.Tensor:
 @CAMS.register("gradcampp")
 def gradcampp(act: torch.Tensor, grad: torch.Tensor) -> torch.Tensor:
     """Chattopadhay et al. 2018. src_v3 summed ``g**3`` over all positions in the denominator of alpha;
-    the published formula uses ``g**3`` of the position itself. Intentional difference."""
-    g2 = grad * grad
-    g3 = g2 * grad
+    the published formula uses ``g**3`` of the position itself. Intentional difference.
+
+    alpha = g^2 / (2 g^2 + g^3 S) is evaluated as 1 / (2 + g S): with g around 1e-4, an epsilon added to the
+    first form is as large as g^2 and suppresses the channels with small gradients.
+    """
     sum_act = act.sum(dim=(2, 3), keepdim=True)
-    alpha = g2 / (2.0 * g2 + g3 * sum_act + 1e-7)
-    alpha = alpha * (grad > 0).float()
+    denominator = 2.0 + grad * sum_act
+    alpha = torch.where((grad > 0) & (denominator != 0), 1.0 / denominator, torch.zeros_like(grad))
     weights = (alpha * torch.relu(grad)).sum(dim=(2, 3), keepdim=True)
     return torch.relu((weights * act).sum(dim=1))
 

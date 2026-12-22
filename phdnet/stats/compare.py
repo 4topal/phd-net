@@ -1,6 +1,8 @@
 """``phdnet compare``: each run against a baseline, on the same videos of the same benchmarks.
 
-Every number of a row is at video level: the frames of a video are not independent samples.
+Every number of a row is at video level: the frames of a video are not independent samples. All three
+tests also respect clusters of dependent videos (``--cluster``; ``auto`` reads the unit of each benchmark
+from ``clusters`` in configs/eval/metrics.yaml).
 Differences are run minus baseline. p-values are Holm-adjusted within each benchmark, over the runs
 compared there, separately per test; significance marks come from the adjusted values.
 """
@@ -11,7 +13,7 @@ import argparse
 import json
 import sys
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +35,7 @@ from phdnet.stats.tables import mark, number, p_cell, write_tables
 from phdnet.stats.wilcoxon import wilcoxon_errors
 
 TESTS = ("delong", "bootstrap", "wilcoxon")
+AUTO = "auto"
 
 
 class CompareError(ValueError):
@@ -138,11 +141,12 @@ def compare_pair(
     boot = paired_bootstrap(
         base.label, other.prob, base.prob, clusters=clusters, n_boot=settings.n_boot, seed=settings.seed
     )
-    delong = delong_test(base.label, other.prob, base.prob)
+    delong = delong_test(base.label, other.prob, base.prob, clusters=clusters)
     ranks = wilcoxon_errors(
         base.label,
         calibrated_probs(other, run, calibrations[1], settings),
         calibrated_probs(base, baseline, calibrations[0], settings),
+        clusters=clusters,
     )
     return {
         "n_videos": int(base.label.size),
@@ -180,11 +184,14 @@ def compare(
     settings: Settings,
     *,
     multi_face_max: Sequence[str] = (),
+    cluster_units: Mapping[str, str] | None = None,
     baseline_calibration: str | Path | None = None,
     run_calibrations: Sequence[str | Path] | None = None,
 ) -> dict[str, Any]:
     VIDEO_AGGREGATORS.get(settings.video_agg)
-    CLUSTERS.get(settings.cluster)
+    units = dict(cluster_units or {})
+    for unit in units.values() if settings.cluster == AUTO else (settings.cluster,):
+        CLUSTERS.get(unit)
     if (baseline_calibration is None) != (run_calibrations is None):
         raise CompareError("give calibrations for the baseline and for every run, or for none")
     if run_calibrations is not None and len(run_calibrations) != len(runs):
@@ -204,18 +211,21 @@ def compare(
     for key, folder in base_sets.items():
         base = load_predictions(folder)
         multi_face = base.meta["catalog"] in multi_face_max
+        unit = units.get(base.meta["catalog"], "video") if settings.cluster == AUTO else settings.cluster
         entries = []
         for name, sets, calibration in zip(names, run_sets, run_cals):
             try:
                 entry = compare_pair(
-                    base, load_predictions(sets[key]), settings,
+                    base, load_predictions(sets[key]), replace(settings, cluster=unit),
                     multi_face=multi_face, calibrations=(base_cal, calibration),
                 )
             except (CompareError, CalibrationError, ValueError) as exc:
                 raise CompareError(f"{name} on {key}: {exc}") from exc
             entries.append({"run": name, "predictions": str(sets[key]), **entry})
         adjust(entries)
-        benchmarks[key] = {"baseline_predictions": str(folder), "family_size": len(entries), "comparisons": entries}
+        benchmarks[key] = {
+            "baseline_predictions": str(folder), "cluster": unit, "family_size": len(entries), "comparisons": entries
+        }
     return {
         "level": "video",
         **asdict(settings),
@@ -229,7 +239,7 @@ def compare(
 
 def build_table(result: Mapping[str, Any]) -> Table:
     columns = (
-        "benchmark", "run", "videos", "clusters", "AUC baseline", "AUC run", "AUC diff", "diff CI low",
+        "benchmark", "run", "videos", "cluster unit", "clusters", "AUC baseline", "AUC run", "AUC diff", "diff CI low",
         "diff CI high", "p bootstrap", "p bootstrap (Holm)", "sig bootstrap", "z DeLong", "p DeLong",
         "p DeLong (Holm)", "sig DeLong", "error baseline", "error run", "p Wilcoxon", "p Wilcoxon (Holm)",
         "sig Wilcoxon",
@@ -238,7 +248,7 @@ def build_table(result: Mapping[str, Any]) -> Table:
     for benchmark, block in result["benchmarks"].items():
         for c in block["comparisons"]:
             boot, delong, ranks = c["bootstrap"], c["delong"], c["wilcoxon"]
-            row = [benchmark, c["run"], c["n_videos"], c["n_clusters"]]
+            row = [benchmark, c["run"], c["n_videos"], block["cluster"], c["n_clusters"]]
             row += [number(c[k]) for k in ("auc_baseline", "auc_run", "auc_diff")]
             row += [number(boot["diff_low"]), number(boot["diff_high"])]
             row += [p_cell(boot["p_value"]), p_cell(boot["p_holm"]), mark(boot["p_holm"])]
@@ -248,10 +258,21 @@ def build_table(result: Mapping[str, Any]) -> Table:
             rows.append(row)
     title = (
         f"Video-level comparison against {result['baseline']} (aggregation: {result['video_agg']}, "
-        f"bootstrap unit: {result['cluster']}, B={result['n_boot']}, error: {result['error']}; "
+        f"B={result['n_boot']}, error: {result['error']}; "
         "Holm within benchmark)"
     )
     return Table("comparison", title, columns, rows)
+
+
+def write_comparison(
+    baseline: str | Path, runs: Sequence[str | Path], out: str | Path, settings: Settings, metrics: MetricsConfig,
+    **calibrations: Any,
+) -> list[Path]:
+    result = compare(
+        baseline, runs, settings, multi_face_max=metrics.multi_face_max, cluster_units=metrics.clusters, **calibrations
+    )
+    written = [write_json(Path(out) / "comparison.json", result)]
+    return written + write_tables([build_table(result)], out)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -260,7 +281,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--runs", required=True, nargs="+", help="folders with predictions of the same benchmarks")
     parser.add_argument("--out", required=True)
     parser.add_argument("--video-agg", default="mean", choices=VIDEO_AGGREGATORS.names())
-    parser.add_argument("--cluster", default="video", choices=CLUSTERS.names(), help="bootstrap resampling unit")
+    parser.add_argument("--cluster", default=AUTO, choices=[AUTO, *CLUSTERS.names()],
+                        help="unit of independent observations in all three tests")
     parser.add_argument("--n-boot", type=int, default=2000)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--baseline-calibration", help="calibration.json of the baseline")
@@ -268,16 +290,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         metrics = validate_config(MetricsConfig, load_config(DEFAULT_CONFIG))
-        result = compare(
-            args.baseline, args.runs, Settings(args.video_agg, args.cluster, args.n_boot, args.seed),
-            multi_face_max=metrics.multi_face_max,
+        written = write_comparison(
+            args.baseline, args.runs, args.out, Settings(args.video_agg, args.cluster, args.n_boot, args.seed), metrics,
             baseline_calibration=args.baseline_calibration, run_calibrations=args.run_calibrations,
         )
     except (CompareError, CalibrationError, ConfigError, PredictionError, FileNotFoundError, ValueError) as exc:
         sys.stderr.write(f"compare: {exc}\n")
         return 1
-    written = [write_json(Path(args.out) / "comparison.json", result)]
-    written += write_tables([build_table(result)], args.out)
     sys.stdout.write("".join(f"{p}\n" for p in written))
     return 0
 

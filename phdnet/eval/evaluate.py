@@ -40,6 +40,7 @@ class MetricsConfig(StrictModel):
     ffpp_clean: tuple[str, ...] = ("Deepfakes", "Face2Face", "FaceSwap")
     ffpp_all: tuple[str, ...] = ("Deepfakes", "Face2Face", "FaceSwap", "NeuralTextures")
     real_on_real_benchmarks: tuple[str, ...] = ("real_on_real",)
+    clusters: dict[str, str] = {}  # benchmark -> cluster unit of `phdnet compare`; others: each video on its own
     failure_cases: int = Field(15, ge=0)
     geometry_max_samples: int = Field(4000, gt=0)
     geometry_seed: int = 42

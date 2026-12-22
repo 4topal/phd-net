@@ -88,6 +88,7 @@ def test_compare_holm_tables_and_calibration(tmp_path):
     written = json.loads((tmp_path / "out" / "comparison.json").read_text(encoding="utf-8"))
     assert written["error"] == "squared_error_of_calibrated_probability"
     assert written["cluster"] == "ffpp_identity"
+    assert {b["cluster"] for b in written["benchmarks"].values()} == {"ffpp_identity"}
     for suffix in ("csv", "md", "tex"):
         assert (tmp_path / "out" / f"comparison.{suffix}").stat().st_size > 0
 
@@ -101,3 +102,14 @@ def test_compare_needs_the_same_benchmarks(tmp_path, capsys):
     save_predictions(_predictions(1.0, 0, catalog="ffpp_c40"), tmp_path / "run" / "a")
     assert main(["--baseline", str(tmp_path / "base"), "--runs", str(tmp_path / "run"), "--out", str(tmp_path)]) == 1
     assert "different benchmarks" in capsys.readouterr().err
+
+
+def test_auto_cluster_unit_depends_on_the_benchmark(tmp_path):
+    for name, seed in (("base", 0), ("run", 0)):
+        for catalog in ("ffpp_c23", "dfdc"):
+            save_predictions(_predictions(1.0, seed, catalog=catalog), tmp_path / name / catalog)
+    units = {"ffpp_c23": "ffpp_identity"}
+    result = compare(tmp_path / "base", [tmp_path / "run"], Settings(n_boot=50, cluster="auto"), cluster_units=units)
+    assert {k: v["cluster"] for k, v in result["benchmarks"].items()} == {"ffpp_c23": "ffpp_identity", "dfdc": "video"}
+    with pytest.raises(KeyError):
+        compare(tmp_path / "base", [tmp_path / "run"], Settings(cluster="auto"), cluster_units={"dfdc": "typo"})

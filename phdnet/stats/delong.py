@@ -1,7 +1,8 @@
 """DeLong's test for two correlated ROC AUCs on the same samples.
 
 The test assumes independent samples. Frames of one video are not independent, so callers must pass
-one score per video.
+one score per video. Videos that share people are not independent either: ``clusters`` switches to the
+clustered variance of Obuchowski (Biometrics 1997), which equals DeLong's when every cluster has one sample.
 """
 
 from __future__ import annotations
@@ -50,16 +51,50 @@ def _components(scores: np.ndarray, positive: np.ndarray) -> tuple[float, np.nda
     return auc, v_pos, v_neg
 
 
-def delong_test(labels: np.ndarray, scores_a: np.ndarray, scores_b: np.ndarray) -> DelongResult:
+def _clustered_covariance(
+    pos: np.ndarray, neg: np.ndarray, aucs: np.ndarray, positive: np.ndarray, cluster: np.ndarray
+) -> np.ndarray:
+    """2x2 covariance of the two AUCs. ``pos``/``neg``: components [2, m] and [2, n]."""
+    k = int(cluster.max()) + 1
+    in_pos, in_neg = cluster[positive], cluster[~positive]
+
+    def sums(values: np.ndarray, where: np.ndarray) -> np.ndarray:  # centred component sums [2, k]
+        return np.stack([np.bincount(where, weights=v - auc, minlength=k) for v, auc in zip(values, aucs)])
+
+    p, n = sums(pos, in_pos), sums(neg, in_neg)
+    k_pos, k_neg = np.unique(in_pos).size, np.unique(in_neg).size
+    m, count = in_pos.size, in_neg.size
+    cross = p @ n.T / (m * count)
+    return (
+        k_pos / (k_pos - 1) * (p @ p.T) / m**2
+        + k_neg / (k_neg - 1) * (n @ n.T) / count**2
+        + k / (k - 1) * (cross + cross.T)
+    )
+
+
+def delong_test(
+    labels: np.ndarray, scores_a: np.ndarray, scores_b: np.ndarray, *, clusters: np.ndarray | None = None
+) -> DelongResult:
     y, a, b = check_paired(labels, scores_a, scores_b)
+    cluster = None if clusters is None else np.unique(np.asarray(clusters), return_inverse=True)[1].ravel()
+    if cluster is not None and cluster.size != y.size:
+        raise ValueError(f"{cluster.size} cluster labels for {y.size} samples")
     positive = y == 1
     m, n = int(positive.sum()), int((~positive).sum())
     if m < 2 or n < 2:
         reason = "needs at least two real and two fake samples"
         return DelongResult(NAN, NAN, NAN, NAN, NAN, NAN, NAN, NAN, reason)
+    if cluster is not None and min(np.unique(cluster[positive]).size, np.unique(cluster[~positive]).size) < 2:
+        reason = "needs real and fake samples in at least two clusters each"
+        return DelongResult(NAN, NAN, NAN, NAN, NAN, NAN, NAN, NAN, reason)
     auc_a, pos_a, neg_a = _components(a, positive)
     auc_b, pos_b, neg_b = _components(b, positive)
-    cov = np.cov(np.stack([pos_a, pos_b])) / m + np.cov(np.stack([neg_a, neg_b])) / n
+    if cluster is None or np.unique(cluster).size == y.size:
+        cov = np.cov(np.stack([pos_a, pos_b])) / m + np.cov(np.stack([neg_a, neg_b])) / n
+    else:
+        cov = _clustered_covariance(
+            np.stack([pos_a, pos_b]), np.stack([neg_a, neg_b]), np.array([auc_a, auc_b]), positive, cluster
+        )
     var_a, var_b, cov_ab = float(cov[0, 0]), float(cov[1, 1]), float(cov[0, 1])
     diff = auc_a - auc_b
     variance = var_a + var_b - 2.0 * cov_ab

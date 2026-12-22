@@ -1,4 +1,4 @@
-"""Resampling units for the cluster bootstrap. New units are registered, not branched on."""
+"""Units of independent observations for the video-level tests. New units are registered, not branched on."""
 
 from __future__ import annotations
 

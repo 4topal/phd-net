@@ -8,6 +8,12 @@ ffpp_clean: [Deepfakes, Face2Face, FaceSwap]
 ffpp_all: [Deepfakes, Face2Face, FaceSwap, NeuralTextures]
 # Benchmarks that get the false-positive summary of the real-on-real control.
 real_on_real_benchmarks: [real_on_real]
+# `compare`: videos that show the same people are one independent unit (FF++ test: 700 videos, 70 units).
+clusters:
+  ffpp_c23: ffpp_identity
+  ffpp_c40: ffpp_identity
+  faceshifter_c23: ffpp_identity
+  faceshifter_c40: ffpp_identity
 failure_cases: 15          # highest-confidence false negatives / false positives kept
 geometry_max_samples: 4000
 geometry_seed: 42

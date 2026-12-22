@@ -105,7 +105,9 @@ def paired_bootstrap(
         reason = "no resample contains both classes"
         return BootstrapResult(auc_a, auc_b, auc_a - auc_b, NAN, NAN, NAN, 0, n_clusters, stratified, reason)
     low, high = np.percentile(diffs, (2.5, 97.5))
-    p = min(1.0, 2.0 * min(float(np.mean(diffs <= 0.0)), float(np.mean(diffs >= 0.0))))
+    # The observed sample counts as one more draw: a finite bootstrap cannot support p = 0.
+    tail = min(int(np.count_nonzero(diffs <= 0.0)), int(np.count_nonzero(diffs >= 0.0)))
+    p = min(1.0, 2.0 * (tail + 1) / (diffs.size + 1))
     return BootstrapResult(
         auc_a, auc_b, auc_a - auc_b, float(low), float(high), p, int(diffs.size), n_clusters, stratified
     )

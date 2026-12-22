@@ -156,3 +156,32 @@ def test_seeds_reads_nested_and_dotted_keys(tmp_path):
         aggregate_seeds(runs, ["video.mean.typo"])
     with pytest.raises(SeedsError, match="same checkpoint"):
         aggregate_seeds([runs[0], runs[0]])
+
+
+def test_clustered_delong_equals_delong_for_single_sample_clusters_and_repeated_data():
+    rng = np.random.default_rng(3)
+    y = np.repeat([0, 1], 25)
+    a, b = y + rng.normal(0, 1, 50), y + rng.normal(0, 1.2, 50)
+    plain = delong_test(y, a, b)
+    assert delong_test(y, a, b, clusters=np.arange(50)) == plain
+    # The same videos five times carry no new information: the clustered test must not gain certainty.
+    repeated = [np.repeat(v, 5) for v in (y, a, b, np.arange(50))]
+    clustered = delong_test(*repeated[:3], clusters=repeated[3])
+    for field in ("auc_a", "auc_b", "var_a", "var_b", "cov_ab", "z", "p_value"):
+        assert getattr(clustered, field) == pytest.approx(getattr(plain, field), rel=1e-9), field
+    assert delong_test(*repeated[:3]).p_value < plain.p_value
+    assert "clusters" in delong_test(y, a, b, clusters=y).reason
+
+
+def test_clustered_wilcoxon_tests_the_cluster_means():
+    y = np.array([1, 0, 1, 0, 1, 0])
+    a, b = np.array([0.9, 0.2, 0.8, 0.1, 0.7, 0.4]), np.full(6, 0.5)
+    result = wilcoxon_errors(y, a, b, clusters=np.array(["p", "p", "q", "q", "r", "r"]))
+    assert result.n_nonzero == 3 and result.p_value == pytest.approx(0.25)  # exact test, three pairs, one sign
+    assert result.mean_error_a == wilcoxon_errors(y, a, b).mean_error_a
+
+
+def test_bootstrap_p_value_is_never_zero():
+    y = np.repeat([0, 1], 40)
+    result = paired_bootstrap(y, y + 0.0, 1.0 - y, n_boot=99)
+    assert result.p_value == pytest.approx(2 / 100)

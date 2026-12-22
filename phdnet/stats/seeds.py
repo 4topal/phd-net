@@ -134,6 +134,12 @@ def build_table(result: Mapping[str, Any], keys: Sequence[str]) -> Table:
     return Table("seeds", f"Mean over {result['n_seeds']} seed(s), 95% t interval", columns, rows)
 
 
+def write_seeds(runs: Sequence[str | Path], out: str | Path, keys: Sequence[str] | None = None) -> list[Path]:
+    result = aggregate_seeds(runs, keys)
+    written = [write_json(Path(out) / "seeds.json", result)]
+    return written + write_tables([build_table(result, keys or DEFAULT_KEYS)], out)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="phdnet seeds", description=__doc__)
     parser.add_argument("--runs", required=True, nargs="+", help="one folder of metrics.json files per seed")
@@ -141,12 +147,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--keys", nargs="+", default=None, help="dotted metric keys of the table")
     args = parser.parse_args(argv)
     try:
-        result = aggregate_seeds(args.runs, args.keys)
+        written = write_seeds(args.runs, args.out, args.keys)
     except (SeedsError, FileNotFoundError, ValueError) as exc:
         sys.stderr.write(f"seeds: {exc}\n")
         return 1
-    written = [write_json(Path(args.out) / "seeds.json", result)]
-    written += write_tables([build_table(result, args.keys or DEFAULT_KEYS)], args.out)
     sys.stdout.write("".join(f"{p}\n" for p in written))
     return 0
 
