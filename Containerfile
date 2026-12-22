@@ -14,6 +14,11 @@ RUN python3 -m pip install --no-cache-dir --no-deps retinaface_pytorch==0.0.8 \
 
 ENV TORCH_HOME=/workspace/models/torch_cache
 
+# Static ffmpeg 7 with libx264 for the H.264 robustness test (~30 MB; the apt package pulls in 115 MB).
+RUN echo "imageio-ffmpeg==0.6.0 --hash=sha256:c7e46fcec401dd990405049d2e2f475e2b397779df2519b544b8aab515195282" > /tmp/ffmpeg.txt \
+ && python3 -m pip install --no-cache-dir --no-deps --require-hashes -r /tmp/ffmpeg.txt \
+ && ln -s "$(python3 -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')" /usr/local/bin/ffmpeg
+
 # Test dependencies last, so rebuilding for them reuses every runtime layer above.
 COPY requirements-dev.txt /tmp/requirements-dev.txt
 RUN python3 -m pip install --no-cache-dir -r /tmp/requirements-dev.txt

@@ -1,0 +1,100 @@
+# Final measurement of the 20 trained models on every benchmark.
+#   .\run.ps1 -Gpu phdnet/cli.py measure --list                      what is done and what is left
+#   .\run.ps1 -Gpu phdnet/cli.py measure --hours 8 predict.num_workers=6     one night; run again to continue
+#   .\run.ps1 phdnet/cli.py measure --tables                         tables, once everything is finished
+# batch_size and precision belong to the identity of a result: do not change them between nights.
+# num_workers may change: 2 while the machine is in use, 6 when it is idle.
+output: outputs_v3/measurements
+
+models:
+  00_full_seed42: {scorer: {checkpoint: outputs_v3/ablations/00_full/seed42/best_staged.pt}}
+  00_full_seed123: {scorer: {checkpoint: outputs_v3/ablations/00_full/seed123/best_staged.pt}}
+  00_full_seed456: {scorer: {checkpoint: outputs_v3/ablations/00_full/seed456/best_staged.pt}}
+  00_full_seed789: {scorer: {checkpoint: outputs_v3/ablations/00_full/seed789/best_staged.pt}}
+  00_full_seed1024: {scorer: {checkpoint: outputs_v3/ablations/00_full/seed1024/best_staged.pt}}
+  01_no_qpc: {scorer: {checkpoint: outputs_v3/ablations/01_no_qpc/seed42/best_staged.pt}}
+  02_no_lfg: {scorer: {checkpoint: outputs_v3/ablations/02_no_lfg/seed42/best_staged.pt}}
+  03_classical_freq: {scorer: {checkpoint: outputs_v3/ablations/03_classical_freq/seed42/best_staged.pt}}
+  04_no_dfsc: {scorer: {checkpoint: outputs_v3/ablations/04_no_dfsc/seed42/best_staged.pt}}
+  05_no_ccm: {scorer: {checkpoint: outputs_v3/ablations/05_no_ccm/seed42/best_staged.pt}}
+  06_no_p7: {scorer: {checkpoint: outputs_v3/ablations/06_no_p7/seed42/best_staged.pt}}
+  08_no_loc: {scorer: {checkpoint: outputs_v3/ablations/08_no_loc/seed42/best_cls.pt}}
+  09_monochrome_pc: {scorer: {checkpoint: outputs_v3/ablations/09_monochrome_pc/seed42/best_staged.pt}}
+  10_no_sbi: {scorer: {checkpoint: outputs_v3/ablations/10_no_sbi/seed42/best_staged.pt}}
+  11_sbi_full_face: {scorer: {checkpoint: outputs_v3/ablations/11_sbi_full_face/seed42/best_staged.pt}}
+  12_no_freqdrop: {scorer: {checkpoint: outputs_v3/ablations/12_no_freqdrop/seed42/best_staged.pt}}
+  13_no_her: {scorer: {checkpoint: outputs_v3/ablations/13_no_her/seed42/best_staged.pt}}
+  14_no_edge_guide: {scorer: {checkpoint: outputs_v3/ablations/14_no_edge_guide/seed42/best_staged.pt}}
+  15_bce_dice: {scorer: {checkpoint: outputs_v3/ablations/15_bce_dice/seed42/best_staged.pt}}
+  16_baseline: {scorer: {checkpoint: outputs_v3/ablations/16_baseline/seed42/best_cls.pt}}
+  # Full model without the localization fine-tuning: same detector as 00_full_seed42, different masks.
+  07_no_stage2: {scorer: {checkpoint: outputs_v3/ablations/00_full/seed42/best_cls.pt}}
+  # Built by: phdnet blind-mask --out outputs_v3/measurements/blind_center_mask_c23.npy
+  blind_center_mask:
+    scorer: {kind: constant_mask, mask: outputs_v3/measurements/blind_center_mask_c23.npy}
+    calibrated: false
+
+# Thresholds and temperatures come from FF++ val and stay fixed for every test set.
+calibration: {config: configs/eval/val.yaml, folder: val}
+
+# DFD is last: it holds about half of all frames. Celeb-DF v2 joins `cross` once its missing videos are there
+# (add `- {catalog: celebdf_v2, masks: none}` to configs/eval/cross_dataset.yaml and the name to `only`).
+stages:
+  ffpp:
+    config: configs/eval/ffpp_test.yaml
+    folder: test
+    models: &trained
+      - 00_full_seed42
+      - 00_full_seed123
+      - 00_full_seed456
+      - 00_full_seed789
+      - 00_full_seed1024
+      - 01_no_qpc
+      - 02_no_lfg
+      - 03_classical_freq
+      - 04_no_dfsc
+      - 05_no_ccm
+      - 06_no_p7
+      - 08_no_loc
+      - 09_monochrome_pc
+      - 10_no_sbi
+      - 11_sbi_full_face
+      - 12_no_freqdrop
+      - 13_no_her
+      - 14_no_edge_guide
+      - 15_bce_dice
+      - 16_baseline
+  masks:                      # localization baselines, only where ground-truth masks exist
+    config: configs/eval/ffpp_test.yaml
+    folder: test
+    models: [07_no_stage2, blind_center_mask]
+  masks_cross:
+    config: configs/eval/cross_dataset.yaml
+    folder: test
+    only: [dolos, ffiw10k, dfd_maskguided_c23]
+    models: [07_no_stage2, blind_center_mask]
+  cross:
+    config: configs/eval/cross_dataset.yaml
+    folder: test
+    only: [faceshifter_c23, faceshifter_c40, ffiw10k, dfdc, dfdcp, wilddeepfake, df40, dolos, real_on_real]
+    models: *trained
+  robustness:
+    config: configs/eval/robustness.yaml
+    folder: robustness
+    models: &robust [00_full_seed42, 01_no_qpc, 02_no_lfg, 16_baseline]
+  robustness_crf:
+    config: configs/eval/robustness_crf.yaml
+    folder: robustness
+    models: *robust
+  dfd:
+    config: configs/eval/cross_dataset.yaml
+    folder: test
+    only: [dfd_c23, dfd_c40, dfd_maskguided_c23, dfd_maskguided_c40]
+    models: *trained
+
+table_folders: [test, robustness]
+statistics_folder: test
+seeds: [00_full_seed42, 00_full_seed123, 00_full_seed456, 00_full_seed789, 00_full_seed1024]
+comparison:                   # same seed, one part of the model or the training changed
+  baseline: 00_full_seed42
+  runs: [01_no_qpc, 02_no_lfg, 03_classical_freq, 04_no_dfsc, 05_no_ccm, 06_no_p7, 08_no_loc, 09_monochrome_pc, 10_no_sbi, 11_sbi_full_face, 12_no_freqdrop, 13_no_her, 14_no_edge_guide, 15_bce_dice, 16_baseline]

@@ -25,6 +25,10 @@ def json_safe(value: Any) -> Any:
     return value
 
 
+def read_json(path: str | Path) -> Any:
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
 def write_json(path: str | Path, value: Any) -> Path:
     out = Path(path)
     out.parent.mkdir(parents=True, exist_ok=True)

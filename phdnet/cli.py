@@ -14,6 +14,7 @@ from phdnet.paths import ProjectPaths
 _DELEGATED = {
     "metrics": ("phdnet.eval.evaluate", "compute metrics from prediction files"),
     "calibrate": ("phdnet.eval.calibrate", "temperatures and thresholds from validation predictions"),
+    "measure": ("phdnet.eval.measure", "predict, calibrate and compute metrics for many models (resumable)"),
     "report": ("phdnet.eval.report", "turn metric files into tables"),
     "compare": ("phdnet.stats.compare", "test runs against a baseline on the same videos"),
     "seeds": ("phdnet.stats.seeds", "mean and interval of metrics over training seeds"),
