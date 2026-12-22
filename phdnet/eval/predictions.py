@@ -69,7 +69,12 @@ _FRAME_FIELDS = (
 
 @dataclass(frozen=True)
 class Predictions:
-    """Scores of one dataset. Text fields use '' where the record has no value."""
+    """Scores of one dataset. Text fields use '' where the record has no value.
+
+    ``meta`` keys the CPU steps rely on: ``catalog``, ``perturbation``, ``checkpoint`` (``sha256``; None
+    for a scorer without a model) and ``config`` with ``scorer``, ``catalog_entry``, ``filters``,
+    ``max_frames`` and ``real_on_real``.
+    """
 
     logit: np.ndarray  # [N] float32
     label: np.ndarray  # [N] int64, 0 real, 1 fake

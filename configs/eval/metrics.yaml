@@ -1,0 +1,13 @@
+# `metrics` step: everything here can be changed and recomputed from prediction files, without GPU or images.
+video_agg: [mean, median, max]
+# Benchmarks (catalog names) whose frames can hold several faces: faces of a frame are reduced to their maximum first.
+multi_face_max: [ffiw10k]
+# FF++ pixel averages, only for these benchmarks.
+ffpp_summary_benchmarks: [ffpp_c23, ffpp_c40, ffpp_c23_val, ffpp_c40_val]
+ffpp_clean: [Deepfakes, Face2Face, FaceSwap]
+ffpp_all: [Deepfakes, Face2Face, FaceSwap, NeuralTextures]
+# Benchmarks that get the false-positive summary of the real-on-real control.
+real_on_real_benchmarks: [real_on_real]
+failure_cases: 15          # highest-confidence false negatives / false positives kept
+geometry_max_samples: 4000
+geometry_seed: 42
