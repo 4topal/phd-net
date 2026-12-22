@@ -1,0 +1,6 @@
+# Short check that everything runs: 2 videos per group, one panel per group.
+extends: default.yaml
+per_group: 2
+batch_size: 8
+panels:
+  per_group: 1
