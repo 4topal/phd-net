@@ -1,0 +1,35 @@
+# All six protocol figures. The paths are where the predict, metrics, calibrate and profile steps
+# are expected to have written; adjust them to your run folders. A missing input is an error.
+#   phdnet plot --config configs/plots/paper.yaml
+extends: training.yaml
+figures:
+  - kind: roc
+    name: roc_ffpp_c23
+    runs:
+      PHD-Net: outputs_v3/eval/full/ffpp_c23
+      Baseline: outputs_v3/eval/baseline/ffpp_c23
+  - kind: robustness
+    name: robustness_ffpp_c23
+    runs:
+      PHD-Net: outputs_v3/eval/full/robustness
+      Baseline: outputs_v3/eval/baseline/robustness
+  - kind: training
+    name: training_gates
+    runs:
+      PHD-Net: [outputs_v3/ablations/00_full/seed42/train_history.json]
+      Baseline: [outputs_v3/ablations/16_baseline/seed42/train_history.json]
+  - kind: tsne
+    name: tsne_ffpp_c23
+    runs:
+      PHD-Net: outputs_v3/pred/full/ffpp_c23
+  - kind: pareto
+    name: pareto_ffpp_c23
+    runs:
+      PHD-Net: {metrics: outputs_v3/eval/full/ffpp_c23, profile: outputs_v3/profile/full}
+      Baseline: {metrics: outputs_v3/eval/baseline/ffpp_c23, profile: outputs_v3/profile/baseline}
+  - kind: calibration
+    name: calibration_ffpp_c23
+    model: PHD-Net
+    predictions: outputs_v3/pred/full/ffpp_c23
+    calibration: outputs_v3/pred/full/calibration.json
+    real_on_real: outputs_v3/pred/full/real_on_real

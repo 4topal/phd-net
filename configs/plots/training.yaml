@@ -1,0 +1,16 @@
+# Training and gate evolution from the src_v3 histories (works on existing files):
+#   phdnet plot --config configs/plots/training.yaml
+output: outputs_v3/figures
+models: [PHD-Net, Baseline]   # position fixes the colour of a model in every figure
+figures:
+  - kind: training
+    name: training_gates
+    runs:
+      PHD-Net:
+        - outputs_v3/ablations/00_full/seed42/train_history.json
+        - outputs_v3/ablations/00_full/seed123/train_history.json
+        - outputs_v3/ablations/00_full/seed456/train_history.json
+        - outputs_v3/ablations/00_full/seed789/train_history.json
+        - outputs_v3/ablations/00_full/seed1024/train_history.json
+      Baseline:
+        - outputs_v3/ablations/16_baseline/seed42/train_history.json

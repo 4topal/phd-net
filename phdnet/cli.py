@@ -15,12 +15,15 @@ _DELEGATED = {
     "metrics": ("phdnet.eval.evaluate", "compute metrics from prediction files"),
     "calibrate": ("phdnet.eval.calibrate", "temperatures and thresholds from validation predictions"),
     "report": ("phdnet.eval.report", "turn metric files into tables"),
+    "compare": ("phdnet.stats.compare", "test runs against a baseline on the same videos"),
+    "seeds": ("phdnet.stats.seeds", "mean and interval of metrics over training seeds"),
+    "plot": ("phdnet.plots.run", "draw the protocol figures"),
+    "profile": ("phdnet.profiling.run", "parameters, MACs/FLOPs and latency of a model"),
+    "xai": ("phdnet.xai.run", "explainability analyses"),
 }
 
 # subcommand -> phase that implements it
 _FUTURE = {
-    "xai": "P5",
-    "profile": "P5",
     "train": "P6",
 }
 

@@ -1,0 +1,14 @@
+# Protocol section 7. Run on an idle machine (the timing needs the GPU: run.ps1 -Gpu):
+#   phdnet profile --config configs/profile/default.yaml [checkpoint.pt | model.yaml]
+# Parameters and MACs/FLOPs only: add latency=[] stages=[]
+model: configs/model/full.yaml
+output: outputs_v3/profile
+input_size: 224
+latency:
+  - {device: cuda, precision: fp32, batch_sizes: [1, 16, 32, 64]}
+  - {device: cuda, precision: bf16, batch_sizes: [1, 16, 32, 64]}
+  - {device: cpu, precision: fp32, batch_sizes: [1], warmup: 5, iters: 30}
+  - {device: cpu, precision: bf16, batch_sizes: [1], warmup: 5, iters: 30}
+stages:
+  - {device: cuda, precision: fp32}
+  - {device: cpu, precision: fp32, warmup: 5, iters: 30}

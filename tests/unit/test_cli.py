@@ -26,18 +26,22 @@ def test_paths(capsys):
 
 @pytest.mark.parametrize(
     ("command", "phase"),
-    [("xai", "P5"), ("profile", "P5"), ("train", "P6")],
+    [("train", "P6")],
 )
 def test_not_implemented(command, phase, capsys):
     assert main([command]) == 2
     assert f"not implemented yet (phase {phase})" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize(("command", "module"), [("metrics", "evaluate"), ("calibrate", "calibrate"), ("report", "report")])
+@pytest.mark.parametrize(("command", "module"), [
+    ("metrics", "eval.evaluate"), ("calibrate", "eval.calibrate"), ("report", "eval.report"),
+    ("compare", "stats.compare"), ("seeds", "stats.seeds"), ("plot", "plots.run"),
+    ("profile", "profiling.run"), ("xai", "xai.run"),
+])
 def test_commands_forward_their_arguments(command, module, monkeypatch):
     seen = []
     fake = types.SimpleNamespace(main=lambda argv: seen.append(argv) or 7)
-    monkeypatch.setitem(sys.modules, f"phdnet.eval.{module}", fake)
+    monkeypatch.setitem(sys.modules, f"phdnet.{module}", fake)
     assert main([command, "--predictions", "p", "a=1"]) == 7
     assert seen == [["--predictions", "p", "a=1"]]
 
