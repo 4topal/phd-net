@@ -155,6 +155,11 @@ def _default_name(catalog: str, perturbation: Perturbation) -> str:
     return "__".join([catalog, "_".join([perturbation.kind, *(f"{k}{v}" for k, v in params.items())])])
 
 
+def run_name(entry: dict[str, Any], merged: dict[str, Any]) -> str:
+    """Folder name of one ``runs`` entry; ``merged`` is the entry over the top-level settings."""
+    return entry.get("name") or _default_name(merged["catalog"], parse_perturbation(merged.get("perturbation") or {"kind": "none"}))
+
+
 def _plan(
     config: PredictConfig, catalog: Catalog, scorer: ScorerConfig, paths: ProjectPaths, file_hashes: dict[str, str]
 ) -> list[_Run]:
@@ -242,6 +247,8 @@ def _records(run: _Run, catalog: Catalog) -> list[FrameRecord]:
         records = [replace(r, manipulation=REAL_ON_REAL) for r in records if r.label == 0]
         if not records:
             raise PredictError(f"no real frames in {run.catalog!r} for the real-on-real control")
+    if run.masks == "summary" and any(r.label == 1 for r in records) and not any(r.has_mask for r in records):
+        raise PredictError(f"no fake of {run.catalog!r} has a mask, so its pixel metrics would be empty; set masks: none")
     return [records[i] for i in evenly_spaced_indices(len(records), run.max_frames)]
 
 

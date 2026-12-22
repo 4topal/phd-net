@@ -22,6 +22,7 @@ from phdnet.utils.listing import walk_tree
 
 class DolosParams(SourceParams):
     methods: tuple[str, ...] | None = ("lama", "ldm", "pluralistic", "repaint-p2-9k")  # None: every folder
+    require_masks: bool = True  # an unmasked fake is an error: it would silently leave the pixel metrics
 
 
 def build_mask_index(mask_dirs: list[str]) -> dict[str, str]:
@@ -41,8 +42,11 @@ def build_mask_index(mask_dirs: list[str]) -> dict[str, str]:
 
 @SOURCES.register("dolos")
 class DolosSource(SourceConverter):
-    """Masks are looked up by image stem. Their polarity is inverted (white = real), so every record
-    sets ``invert_mask_polarity``. An image without a mask has no mask (``mask_path`` None)."""
+    """Masks are looked up by image stem, first in the method's own ``masks/test`` folder. Their polarity is
+    inverted (black = inpainted), so every record sets ``invert_mask_polarity``.
+
+    src_v3 only looked in shared ``masks`` folders, which the dataset does not have: it never found a mask.
+    Intentional difference."""
 
     name = "dolos"
     params_model = DolosParams
@@ -59,7 +63,7 @@ class DolosSource(SourceConverter):
         celebahq = os.path.join(root, "celebahq")
         real_dir = next((p for p in (os.path.join(celebahq, "real", "test"), os.path.join(root, "real", "test")) if os.path.isdir(p)), None)
         fake_base = next((p for p in (os.path.join(celebahq, "fake"), os.path.join(root, "fake")) if os.path.isdir(p)), None)
-        mask_index = build_mask_index([
+        shared_masks = build_mask_index([
             os.path.join(root, "masks", "test"),
             os.path.join(celebahq, "masks", "test"),
             os.path.join(celebahq, "masks"),
@@ -73,7 +77,7 @@ class DolosSource(SourceConverter):
         seen: set[tuple[str, int, str]] = set()
         methods_found: list[str] = []
 
-        def add(image: str, index: int, label: int, manipulation: str) -> None:
+        def add(image: str, index: int, label: int, manipulation: str, mask_index: dict[str, str]) -> None:
             stem = os.path.splitext(os.path.basename(image))[0]
             mask = mask_index.get(stem)
             face_path = rel_to_root(image, paths.dolos)
@@ -101,7 +105,7 @@ class DolosSource(SourceConverter):
 
         if real_dir:
             for index, image in enumerate(list_images(real_dir)):
-                add(image, index, 0, "real")
+                add(image, index, 0, "real", shared_masks)
         if fake_base:
             for method in methods:
                 method_dir = os.path.join(fake_base, method)
@@ -116,10 +120,15 @@ class DolosSource(SourceConverter):
                 if not images:
                     continue
                 methods_found.append(method)
+                # Different methods share image names, so one common index would mix up their masks.
+                masks = {**shared_masks, **build_mask_index([os.path.join(method_dir, "masks", "test")])}
                 for index, image in enumerate(images):
-                    add(image, index, 1, method)
+                    add(image, index, 1, method, masks)
         if not records:
             raise SourceError(f"no DOLOS images found under {root}")
+        unmasked = [r.face_path for r in records if r.label == 1 and r.mask_path is None]
+        if unmasked and params.require_masks:
+            raise SourceError(f"{len(unmasked)} DOLOS fakes have no mask, e.g. {unmasked[0]}")
         missing_methods = [m for m in methods if m not in methods_found]
         header = build_header(self.name, self.manifest_name, params, [], records, methods_found=methods_found, methods_missing=missing_methods)
         return records, header

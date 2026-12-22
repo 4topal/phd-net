@@ -205,6 +205,8 @@ def _dolos_tree(paths):
     touch(base / "real" / "test" / "9.png")
     touch(base / "fake" / "lama" / "images" / "test" / "10.png")
     touch(base / "fake" / "ldm" / "test" / "9.png")
+    touch(base / "fake" / "ldm" / "masks" / "test" / "9.png")
+    touch(base / "fake" / "ldm" / "masks" / "test" / "10.png")  # another method's image of the same name
     touch(base / "fake" / "other" / "images" / "test" / "1.png")
     touch(base / "masks" / "test" / "10.png")
 
@@ -217,14 +219,17 @@ def test_dolos_records(paths):
         ("lama", "celebahq/fake/lama/images/test/10.png"), ("ldm", "celebahq/fake/ldm/test/9.png"),
     ]
     assert all(r.invert_mask_polarity and r.split == "test" and r.dataset == "dolos" and r.face_root == "dolos" for r in records)
-    assert [r.mask_path for r in records] == [None, "celebahq/masks/test/10.png", "celebahq/masks/test/10.png", None]
+    assert [r.mask_path for r in records] == [None, "celebahq/masks/test/10.png", "celebahq/masks/test/10.png",
+                                              "celebahq/fake/ldm/masks/test/9.png"]
     assert [r.video_id for r in records] == ["9", "10", "10", "9"]
     assert header["methods_found"] == ["lama", "ldm"] and header["methods_missing"] == ["pluralistic", "repaint-p2-9k"]
 
 
 def test_dolos_methods_none_lists_every_folder(paths):
     _dolos_tree(paths)
-    records, header = make_converter("dolos", {"methods": None}).convert(paths)
+    with pytest.raises(SourceError, match="1 DOLOS fakes have no mask.*other"):
+        make_converter("dolos", {"methods": None}).convert(paths)
+    records, header = make_converter("dolos", {"methods": None, "require_masks": False}).convert(paths)
     assert header["methods_found"] == ["lama", "ldm", "other"]
     assert {r.manipulation for r in records} == {"real", "lama", "ldm", "other"}
 

@@ -9,6 +9,7 @@ converted with ``record_from_legacy_item``. Needs the real data and ``data/manif
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -161,6 +162,12 @@ def test_catalog_entry_equals_src_v3(name, ds, cfg, paths, catalog, monkeypatch)
     expected = _expected_records(paths, items, ffpp_split)
     actual = catalog.records(name)
     print(f"\n[{name}] catalog={len(actual)} src_v3={len(expected)} real={sum(r.label == 0 for r in actual)} fake={sum(r.label == 1 for r in actual)}")
+    if name == "dolos":
+        # Known src_v3 bug: it looks for the masks in folders that do not exist and finds none.
+        assert not any(r.has_mask for r in expected)
+        assert all(r.has_mask and Path(r.mask_path).name == Path(r.face_path).name
+                   and Path(r.mask_path).parts[:3] == Path(r.face_path).parts[:3] for r in actual if r.label == 1)
+        actual = [replace(r, mask_root=None, mask_path=None) for r in actual]
     _assert_same(actual, expected, name)
 
 

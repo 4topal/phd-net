@@ -6,6 +6,7 @@ import os
 
 os.environ["HF_HUB_OFFLINE"] = "1"
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
@@ -250,3 +251,18 @@ def test_shipped_configs_are_valid(name):
 
 def test_shipped_blind_mask_config_is_valid():
     validate_config(BlindMaskConfig, load_config("configs/eval/blind_mask.yaml", ["output=x.npy"]))
+
+
+def test_pixel_metrics_need_at_least_one_mask(project, tmp_path):
+    paths, records = project
+    bare = [replace(r, mask_root=None, mask_path=None) for r in records]
+    write_manifest(paths.manifests / "bare.json", bare, source={})
+    (paths.project / "bare.yaml").write_text(
+        yaml.safe_dump({"entries": {"bare": {"parts": [{"manifest": "bare"}]}}}), encoding="utf-8")
+    selection = {"catalog": "bare", "catalog_file": "bare.yaml"}
+    with pytest.raises(PredictError, match="no fake of 'bare' has a mask"):
+        predict(_config(tmp_path / "a", **selection), paths)
+    assert load_predictions(predict(_config(tmp_path / "b", masks="none", **selection), paths)).pixel is None
+    # Reals alone have nothing to localise, but their false-positive pixels are measured.
+    reals = predict(_config(tmp_path / "c", filters={"labels": [0]}, **selection), paths)
+    assert load_predictions(reals).pixel is not None
