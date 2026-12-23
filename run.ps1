@@ -17,7 +17,7 @@ while ($Arguments.Count -gt 0) {
 }
 
 if ($Arguments.Count -lt 1) {
-    throw 'Kullanım: run.ps1 [-Build] [-Gpu] src/<modul>.py [argümanlar...]'
+    throw 'Kullanım: run.ps1 [-Build] [-Gpu] src/phdnet/cli.py <komut> [argümanlar...]'
 }
 
 $ScriptPath = $Arguments[0]

@@ -1,4 +1,4 @@
-# Shared settings of the predict step (phdnet/eval/predict.py, PredictConfig).
+# Shared settings of the predict step (src/phdnet/eval/predict.py, PredictConfig).
 # Give the model and the output folder on the command line:
 #   phdnet predict --config configs/eval/<file>.yaml scorer.checkpoint=<best_staged.pt> output=<folder>
 scorer:

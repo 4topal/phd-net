@@ -23,7 +23,7 @@ while (($#)); do
 done
 
 if (($# < 1)); then
-    echo "Kullanım: ./run.sh [--build] [--gpu] src/<modul>.py [argümanlar...]" >&2
+    echo "Kullanım: ./run.sh [--build] [--gpu] src/phdnet/cli.py <komut> [argümanlar...]" >&2
     exit 2
 fi
 

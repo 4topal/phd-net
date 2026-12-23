@@ -45,7 +45,7 @@ from phdnet.utils.hashing import sha256_file
 
 LOG = logging.getLogger(__name__)
 RESULT_FILE = "xai.json"
-DEFAULT_CONFIG = Path(__file__).resolve().parents[2] / "configs" / "xai" / "default.yaml"
+DEFAULT_CONFIG = Path(__file__).resolve().parents[3] / "configs" / "xai" / "default.yaml"
 
 
 class XaiConfig(StrictModel):

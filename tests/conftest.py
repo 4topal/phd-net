@@ -7,8 +7,17 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+ARCHIVE = ROOT / "archive"
+# archive/ holds the reference code; its modules import each other as src_v3.x, src.x and plain x.
+for entry in (ARCHIVE / "src", ARCHIVE, ROOT / "src", ROOT):
+    if str(entry) not in sys.path:
+        sys.path.insert(0, str(entry))
+
+import src_v3.config_v3  # noqa: E402
+
+# The archived code takes its parent folder for the project root. Correct that before any other src_v3
+# module copies the value, so that the files themselves stay byte-identical to the reference commit.
+src_v3.config_v3.PROJECT_ROOT = ROOT
 
 
 @pytest.fixture

@@ -10,7 +10,7 @@ os.environ.setdefault("OMP_NUM_THREADS", "4")
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 
 if __name__ == "__main__":
     sys.exit(pytest.main(sys.argv[1:]))

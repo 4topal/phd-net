@@ -1,6 +1,6 @@
 # Golden outputs
 
-Reference outputs produced from `src_v3` at commit `3be0e12` by `tests/golden/generate.py`.
+Reference outputs produced from `archive/src_v3` at commit `3be0e12` by `tests/golden/generate.py`.
 Small outputs are tracked in git; large ones are regenerated on demand.
 
     python3 tests/golden/generate.py --list

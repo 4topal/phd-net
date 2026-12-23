@@ -27,7 +27,7 @@ from phdnet.utils.hashing import sha256_file
 
 METRICS_FILE = "metrics.json"
 METRICS_VERSION = 1
-DEFAULT_CONFIG = Path(__file__).resolve().parents[2] / "configs" / "eval" / "metrics.yaml"
+DEFAULT_CONFIG = Path(__file__).resolve().parents[3] / "configs" / "eval" / "metrics.yaml"
 _REAL_NAMES = {"real", "youtube", "original", "real_on_real", ""}
 # Not averaged over manipulations: counts, bookkeeping and point lists.
 _NOT_AVERAGED = {"tp", "fp", "tn", "fn", "n_samples", "n_real", "n_fake", "threshold", "n_videos", "reasons", "curves"}

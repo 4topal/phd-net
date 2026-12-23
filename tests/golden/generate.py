@@ -7,8 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 DATA = Path(__file__).resolve().parent / "data"
 REFERENCE_COMMIT = "3be0e12"
 
@@ -25,8 +24,8 @@ def _reference_meta() -> dict[str, str | None]:
     return {
         "reference_commit": REFERENCE_COMMIT,
         "head_commit": info["git_commit"],
-        "src_v3_tree_sha256": tree_sha256(ROOT / "src_v3"),
-        "src_tree_sha256": tree_sha256(ROOT / "src"),
+        "src_v3_tree_sha256": tree_sha256(ROOT / "archive" / "src_v3"),
+        "src_tree_sha256": tree_sha256(ROOT / "archive" / "src"),
     }
 
 

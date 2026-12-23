@@ -1,4 +1,4 @@
-# Explainability run (phdnet/xai/run.py, XaiConfig). Give the model and the output folder:
+# Explainability run (src/phdnet/xai/run.py, XaiConfig). Give the model and the output folder:
 #   phdnet xai checkpoint=<best_staged.pt> output=<folder>
 catalog: ffpp_c23            # FF++ official test split, c23
 groups: [real, Deepfakes, Face2Face, FaceSwap, NeuralTextures]

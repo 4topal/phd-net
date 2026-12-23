@@ -1,7 +1,7 @@
 # Final measurement of the 20 trained models on every benchmark.
-#   .\run.ps1 -Gpu phdnet/cli.py measure --list                      what is done and what is left
-#   .\run.ps1 -Gpu phdnet/cli.py measure --hours 8 predict.num_workers=6     one night; run again to continue
-#   .\run.ps1 phdnet/cli.py measure --tables                         tables, once everything is finished
+#   .\run.ps1 -Gpu src/phdnet/cli.py measure --list                      what is done and what is left
+#   .\run.ps1 -Gpu src/phdnet/cli.py measure --hours 8 predict.num_workers=6     one night; run again to continue
+#   .\run.ps1 src/phdnet/cli.py measure --tables                         tables, once everything is finished
 # batch_size and precision belong to the identity of a result: do not change them between nights.
 # num_workers may change: 2 while the machine is in use, 6 when it is idle.
 output: outputs_v3/measurements

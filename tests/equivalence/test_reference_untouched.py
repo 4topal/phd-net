@@ -1,6 +1,6 @@
 """Guard: the reference code must stay byte-identical to commit 3be0e12.
 
-Every equivalence test and golden output compares against src_v3/ and src/. If either tree
+Every equivalence test and golden output compares against archive/src_v3/ and archive/src/. If either tree
 changes, these hashes fail; update them only together with a new reference commit.
 """
 
@@ -14,8 +14,8 @@ SRC_TREE_SHA256 = "3ca36f3c7b5670e4950087fefea448b08fff79d4deac51708d137f0badaa7
 
 
 def test_src_v3_untouched():
-    assert tree_sha256(project_root() / "src_v3") == SRC_V3_TREE_SHA256
+    assert tree_sha256(project_root() / "archive" / "src_v3") == SRC_V3_TREE_SHA256
 
 
 def test_src_untouched():
-    assert tree_sha256(project_root() / "src") == SRC_TREE_SHA256
+    assert tree_sha256(project_root() / "archive" / "src") == SRC_TREE_SHA256
