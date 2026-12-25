@@ -62,6 +62,9 @@ $PodmanArgs = @(
     '--volume', "${ProjectDir}:/workspace",
     '--workdir', '/workspace',
     '--env', 'PYTHONPATH=/workspace/src:/workspace',
+    # Blocks over 1 MB go straight back to the system. Otherwise the per-batch mask buffers fragment
+    # the glibc heap: +200 KB per frame, 22 GB on the 109k frames of DFD, and the VM hangs.
+    '--env', 'MALLOC_MMAP_THRESHOLD_=1048576',
     # Persistent Hugging Face cache (timm pretrained backbones). Without it every --rm container
     # downloads the weights again, and a failed download used to fall back to random init.
     '--env', 'HF_HOME=/workspace/models/hf_cache'
