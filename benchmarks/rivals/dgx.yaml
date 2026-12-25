@@ -1,0 +1,21 @@
+# The four rival models trained on the DGX, measured with the protocol of configs/measure/v3.yaml.
+# input_size 256: the crops are stored at 256 px and all four models take 256 px or more (PHD-Net takes 224).
+# batch_size and precision belong to the identity of a result: do not change them.
+output: outputs_v3/measurements_rivals
+predict: {input_size: 256, max_embeddings: 0, num_workers: 6}
+models:
+  mdlnet_c23: {scorer: {kind: rival, arch: mdlnet, checkpoint: /sota/weights/dgx/mdlnet_c23_s42_best.pt}}
+  mdlnet_c40: {scorer: {kind: rival, arch: mdlnet, checkpoint: /sota/weights/dgx/mdlnet_c40_s42_best.pt}}
+  sbi_c23: {scorer: {kind: rival, arch: sbi, checkpoint: /sota/weights/dgx/sbi_c23_s42_best.pt}}
+  laanet_c23: {scorer: {kind: rival, arch: laanet, checkpoint: /sota/weights/dgx/laanet_c23_s42_best.pt}}
+calibration: {config: configs/eval/val.yaml, folder: val}
+stages:
+  ffpp: {config: configs/eval/ffpp_test.yaml, folder: test}
+  cross:
+    config: configs/eval/cross_dataset.yaml
+    folder: test
+    only: [celebdf_v2, dfdcp, dfdc, wilddeepfake, ffiw10k, faceshifter_c23, faceshifter_c40, dolos]
+  last:
+    config: configs/eval/cross_dataset.yaml
+    folder: test
+    only: [dfd_c23, dfd_c40, df40]
