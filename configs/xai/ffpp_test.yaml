@@ -1,0 +1,23 @@
+# Every FF++ c23 test video, one random frame each (140 per group, 700 in all; ~12 min on the GPU):
+#   phdnet xai --config configs/xai/ffpp_test.yaml checkpoint=<best_staged.pt> output=<folder>
+# Without phda: with this formula the spatial and frequency shares are ~50/50 for any model.
+extends: default.yaml
+per_group: 140
+panels:
+  per_group: 4
+  branch_gradients: false
+analyses:
+  - kind: method_agreement
+  - {kind: deletion_insertion, steps: 20}
+  - {kind: faithfulness_correlation, n_subsets: 24, grid: 8, seed: 42}
+  - {kind: irof, grid: 8}
+  - kind: stability
+    perturbations:
+      GNC: {kind: gaussian_noise, variance: 0.01, seed_tag: GNC3}
+      GB: {kind: gaussian_blur, kernel: 13}
+      JPEG: {kind: jpeg, quality: 35}
+  - kind: alignment
+  - kind: dct_bands
+  - kind: anatomy
+  - {kind: sanity, n_samples: 16, seed: 1234}
+  - kind: readout

@@ -40,6 +40,7 @@ class PanelConfig(StrictModel):
     perturbation: dict[str, Any] = Field(default_factory=lambda: dict(DEFAULT_PERTURBATIONS["GNC"]))
     perturbation_label: str = "Gaussian noise"
     dpi: int = Field(130, gt=0)
+    branch_gradients: bool = True  # tiles with the spatial/frequency gradient share (see the phda analysis)
 
     @field_validator("perturbation")
     @classmethod
@@ -102,8 +103,13 @@ def render_panel(context: SampleContext, config: PanelConfig, path: str | Path) 
     clean, info = context.clean, context.info
     rgb = context.rgb[0].cpu().numpy().transpose(1, 2, 0)
     gt = context.gt_mask
-    fig, axes = plt.subplots(2, 4, figsize=(11.5, 6.6), layout="constrained")
-    (face, mask, cam, phase), (spatial, frequency, degraded, degraded_cam) = axes
+    if config.branch_gradients:
+        fig, axes = plt.subplots(2, 4, figsize=(11.5, 6.6), layout="constrained")
+        (face, mask, cam, phase), (spatial, frequency, degraded, degraded_cam) = axes
+    else:
+        fig, axes = plt.subplots(2, 3, figsize=(8.8, 6.6), layout="constrained")
+        (face, mask, cam), (phase, degraded, degraded_cam) = axes
+        spatial = frequency = None
 
     _tile(face, rgb, "Face")
     if clean.mask_prob is None:
@@ -124,7 +130,9 @@ def render_panel(context: SampleContext, config: PanelConfig, path: str | Path) 
         _tile(phase, ORANGE(channel / phase_top)[..., :3], phase_title, f"own scale: white 0, darkest {phase_top:.2f}")
 
     share = clean.share
-    if share is None:
+    if spatial is None:
+        pass
+    elif share is None:
         for ax, title in ((spatial, "Spatial gradient energy"), (frequency, "Frequency gradient energy")):
             _absent(ax, title, NO_FREQUENCY)
     else:
