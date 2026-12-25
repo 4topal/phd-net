@@ -16,7 +16,8 @@ from phdnet.registry import Registry
 from phdnet.utils.hashing import sha256_file
 from phdnet.utils.listing import list_folders
 
-IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp")
+# .gif: 247 of the 882 MidJourney fakes of DF40; src_v3 left them out.
+IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp", ".gif")
 _EXAMPLES = 5
 
 

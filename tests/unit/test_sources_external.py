@@ -180,6 +180,15 @@ def test_df40_reals_groups_categories(paths):
     assert all(r.split == "test" and r.compression == "raw" and r.face_root == "df40" for r in records)
 
 
+def test_df40_empty_files_are_counted_not_loaded(paths):
+    _df40_tree(paths)
+    (paths.df40 / "blendface" / "ff" / "001" / "001.png").write_bytes(b"")
+    records, header = make_converter("df40", {"categories": ["FS"], "methods": ["blendface"]}).convert(paths)
+    assert [r.face_path for r in records if r.label == 1] == ["blendface/ff/001/000.png"]
+    stats = header["per_method"]["blendface"]
+    assert (stats["empty_frames"], stats["missing_frames"], stats["fake_frames"]) == (1, 1, 1)
+
+
 def test_df40_missing_method_is_reported_and_bad_params_rejected(paths):
     _df40_tree(paths)
     _, header = make_converter("df40", {"categories": ["FS"], "methods": ["blendface", "faceswap"]}).convert(paths)

@@ -162,6 +162,15 @@ def test_catalog_entry_equals_src_v3(name, ds, cfg, paths, catalog, monkeypatch)
     expected = _expected_records(paths, items, ffpp_split)
     actual = catalog.records(name)
     print(f"\n[{name}] catalog={len(actual)} src_v3={len(expected)} real={sum(r.label == 0 for r in actual)} fake={sum(r.label == 1 for r in actual)}")
+    if name == "df40":
+        # Intentional difference: src_v3 does not read .gif and so misses 247 MidJourney fakes.
+        gifs = [r for r in actual if r.face_path.lower().endswith(".gif")]
+        assert len(gifs) == 247 and {(r.manipulation, r.label) for r in gifs} == {("MidJourney", 1)}
+        actual = [r for r in actual if not r.face_path.lower().endswith(".gif")]
+        # Intentional difference: src_v3 lists 9 zero-byte images and then fails to read them.
+        empty = {r.face_path for r in expected if r.face_file(paths).stat().st_size == 0}
+        assert len(empty) == 9 and not empty & {r.face_path for r in actual}
+        expected = [r for r in expected if r.face_path not in empty]
     if name == "dolos":
         # Known src_v3 bug: it looks for the masks in folders that do not exist and finds none.
         assert not any(r.has_mask for r in expected)

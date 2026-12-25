@@ -94,7 +94,8 @@ class Df40Source(SourceConverter):
     """Fakes get manipulation=<method>. Reals get manipulation="real" and ``real_group``: "ffpp" for
     the shared FF++ c23 reals, or the method name for methods with their own reals (CollabDiff,
     heygen, ...). Fakes carry the real_group of their own JSON. Frames listed in a JSON but absent
-    on disk are counted (``per_method[...].missing_frames``), not loaded."""
+    on disk are counted (``per_method[...].missing_frames``), not loaded; so are zero-byte files
+    (``empty_frames``: 5 MidJourney and 4 starganv2 images of the public download)."""
 
     name = "df40"
     params_model = Df40Params
@@ -151,7 +152,7 @@ class Df40Source(SourceConverter):
                 "category": category,
                 "json": os.path.basename(json_path) if json_path else None,
                 "real_videos": 0, "fake_videos": 0, "real_frames": 0, "fake_frames": 0,
-                "missing_frames": 0, "real_group": None,
+                "missing_frames": 0, "empty_frames": 0, "real_group": None,
             }
             per_method[method] = stats
             if json_path is None or method_dir is None:
@@ -197,6 +198,9 @@ class Df40Source(SourceConverter):
                             real_group = group
                         if path is None:
                             stats["missing_frames"] += 1
+                            continue
+                        if os.path.getsize(path) == 0:
+                            stats["empty_frames"] += 1
                             continue
                         stats["real_frames" if is_real else "fake_frames"] += 1
                         if is_real and path in seen_paths:
