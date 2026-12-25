@@ -2,6 +2,8 @@
 
     .\\benchmarks\\rivals\\run.ps1 --list          then without --list; every option of `phdnet measure` works
 
+The models of dgx.yaml are the default; `--config benchmarks/rivals/official.yaml` takes the authors' own weights.
+
 The architectures come from the authors' repositories (/sota/repos), the weights from /sota/weights. Preprocessing follows
 the wrapper delivered with the DGX weights: bilinear resize to the model's input, then the model's own normalisation.
 Masks are judged at 224 px like those of PHD-Net and the blind mask, whatever the size of the input crops.
@@ -147,7 +149,9 @@ class RivalScorerConfig(ScorerConfig):
     def build(self, device: torch.device, paths: ProjectPaths, input_size: int) -> RivalScorer:
         # weights_only: the file may hold tensors and plain values, never code
         data = torch.load(resolve_path(self.checkpoint, paths), map_location="cpu", weights_only=True)
-        state = data["model_state_dict"]
+        # DGX: model_state_dict, SelfBlendedImages: model, LAA-Net: state_dict
+        key = next(k for k in ("model_state_dict", "model", "state_dict") if k in data)
+        state = {k.removeprefix("module."): v for k, v in data[key].items()}
         info = {k: v for k, v in data.items() if isinstance(v, (str, int, float, bool))}
         return RivalScorer(self.arch, state, device, self.precision, {"arch": self.arch, **info})
 
