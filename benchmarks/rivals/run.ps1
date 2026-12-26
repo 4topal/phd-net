@@ -1,6 +1,7 @@
 # Runs rivals.py in the sota-bench image. No network: the rival code is third-party. Options go to `phdnet measure`.
 # -Script runs another file of this folder. In a git worktree the code is the worktree's; data, models and results are
 # those of the main checkout, because git does not carry them.
+[CmdletBinding(PositionalBinding = $false)]
 param([string]$Script = 'rivals.py', [Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest = @())
 $ErrorActionPreference = 'Stop'
 $Project = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).ProviderPath
