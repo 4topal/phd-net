@@ -7,10 +7,10 @@ import pytest
 from phdnet.config import ConfigError, load_config, validate_config
 from phdnet.losses import LossConfig
 from phdnet.models import ModelConfig, parse_model_config
-from phdnet.models.checkpoint import config_from_legacy
+from phdnet.models.checkpoint import config_from_args
 
 CONFIGS = Path(__file__).resolve().parents[2] / "configs"
-LEGACY_ARGS = {"model": "phdnet", "freq_drop_prob": 0.2, "disable_her": False, "disable_edge_guide": False}
+TRAINING_ARGS = {"model": "phdnet", "freq_drop_prob": 0.2, "disable_her": False, "disable_edge_guide": False}
 BASELINE = {"phase": None, "frequency": None, "fusion": None, "contrastive": None, "localization": None}
 
 
@@ -43,21 +43,21 @@ def test_every_model_yaml_resolves_and_is_listed():
         ("no_edge_guide", "full", {"disable_edge_guide": True}),
     ],
 )
-def test_yaml_matches_the_legacy_mapping(name, mode, flags):
-    assert model_yaml(name).weights_from_file() == config_from_legacy({**LEGACY_ARGS, **flags}, mode)
+def test_yaml_matches_the_training_arguments(name, mode, flags):
+    assert model_yaml(name).weights_from_file() == config_from_args({**TRAINING_ARGS, **flags}, mode)
 
 
 def test_no_ccm_is_the_full_network():
-    assert config_from_legacy(LEGACY_ARGS, "no_ccm") == config_from_legacy(LEGACY_ARGS, "full")
+    assert config_from_args(TRAINING_ARGS, "no_ccm") == config_from_args(TRAINING_ARGS, "full")
 
 
-def test_legacy_mapping_rejects_unknown_values():
+def test_argument_mapping_rejects_unknown_values():
     with pytest.raises(ValueError, match="unknown ablation mode"):
-        config_from_legacy(LEGACY_ARGS, "no_such")
-    with pytest.raises(ValueError, match="unknown legacy model"):
-        config_from_legacy({**LEGACY_ARGS, "model": "xception"}, "full")
+        config_from_args(TRAINING_ARGS, "no_such")
+    with pytest.raises(ValueError, match="unknown model"):
+        config_from_args({**TRAINING_ARGS, "model": "xception"}, "full")
     with pytest.raises(KeyError):
-        config_from_legacy({"model": "phdnet"}, "full")
+        config_from_args({"model": "phdnet"}, "full")
 
 
 @pytest.mark.parametrize(

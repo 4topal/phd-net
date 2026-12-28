@@ -2,7 +2,7 @@
 
 An entry is an ordered list of parts. A part reads one source manifest (``<manifests>/<name>.json``)
 and keeps the records that pass its filters; parts are concatenated in order and optionally
-deduplicated. Filter semantics replicate ``src_v3.dataset_v3._filter_items_common`` /
+deduplicated. Filter semantics replicate ``phdnet.training.dataset._filter_items_common`` /
 ``_dedupe_items``: compression and manipulation are compared case-insensitively, ``manipulations``
 restricts fakes only, ``exclude_manipulations`` applies to every record.
 """

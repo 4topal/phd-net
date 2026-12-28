@@ -1,6 +1,6 @@
 """Face detectors: RetinaFace (retinaface_pytorch), SCRFD and YuNet.
 
-Ports of the corresponding classes in ``src_v3/extractor_v3.py``. Unlike src_v3 there is no
+Ports of the corresponding classes in the reference extractor. Unlike the reference there is no
 backend fallback chain: a detector that cannot be built raises.
 """
 

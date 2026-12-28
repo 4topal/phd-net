@@ -1,4 +1,4 @@
-"""ArcFace 5-point alignment, mask warping and mask reducers (ports of ``src_v3.extractor_v3``)."""
+"""ArcFace 5-point alignment, mask warping and mask reducers (ports of the reference extractor)."""
 
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ def binarize(gray: np.ndarray) -> np.ndarray:
 
 
 class GrayReducer:
-    """BGR/BGRA -> grey, then threshold at 128 (``src_v3._binarize_mask``)."""
+    """BGR/BGRA -> grey, then threshold at 128 (the reference extractor)."""
 
     name = "gray"
 

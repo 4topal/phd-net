@@ -1,6 +1,6 @@
 """Extraction orchestrator: job list -> aligned crops, masks and the extractor manifest.
 
-Output layout and manifest format are those of ``src_v3.extractor_v3`` (the converters in
+Output layout and manifest format are those of the reference extractor (the converters in
 ``phdnet.data.sources`` read them unchanged): faces and masks under
 ``<processed>/<dataset>/faces|masks/<rel_dir>/frame_<idx>_face<k>.png`` and the manifest at
 ``<processed>/manifest_<dataset>_v3.json``.

@@ -20,8 +20,8 @@ from phdnet.paths import ProjectPaths
 SCHEMA_VERSION = 2
 ROOT_KEYS = tuple(f.name for f in fields(ProjectPaths))
 
-# Legacy (src_v3) item keys that map onto FrameRecord fields; anything else goes to ``extra``.
-_LEGACY_CORE_KEYS = {
+# Keys of the training dataset items that map onto FrameRecord fields; anything else goes to ``extra``.
+_TRAINING_KEYS = {
     "rgb_path", "mask_path", "label", "manipulation", "compression", "video_id",
     "frame_index", "face_idx", "dataset", "invert_mask_polarity", "real_group", "df40_category",
 }
@@ -117,10 +117,10 @@ def split_root(path: str | Path, paths: ProjectPaths) -> tuple[str, str]:
     return best
 
 
-def record_from_legacy_item(item: Mapping[str, Any], paths: ProjectPaths, split: str | None = None) -> FrameRecord:
-    """Build a FrameRecord from a src_v3 item dict (used by converters and equivalence tests).
+def record_from_item(item: Mapping[str, Any], paths: ProjectPaths, split: str | None = None) -> FrameRecord:
+    """Build a FrameRecord from a dataset item dict (used by converters and equivalence tests).
 
-    src_v3 items carry absolute ``rgb_path`` and ``mask_path`` ('' when absent).
+    Dataset items carry absolute ``rgb_path`` and ``mask_path`` ('' when absent).
     """
     face_root, face_path = split_root(item["rgb_path"], paths)
     mask_value = str(item.get("mask_path") or "")
@@ -144,7 +144,7 @@ def record_from_legacy_item(item: Mapping[str, Any], paths: ProjectPaths, split:
         invert_mask_polarity=bool(item.get("invert_mask_polarity", False)),
         real_group=(str(item["real_group"]) if item.get("real_group") is not None else None),
         category=(str(category) if category else None),
-        extra={k: v for k, v in item.items() if k not in _LEGACY_CORE_KEYS},
+        extra={k: v for k, v in item.items() if k not in _TRAINING_KEYS},
     )
 
 

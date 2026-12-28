@@ -1,0 +1,29 @@
+# The published seed-42 model on every benchmark it was reported on (v3.yaml lists dfd_maskguided_*, which was
+# never measured for it, so there is nothing to compare with); `phdnet reproduce` checks it against configs/seed42.
+#   .\run.ps1 -Gpu src/phdnet/cli.py reproduce
+# batch_size, precision (fp32) and input size come from configs/eval/base.yaml and belong to the identity
+# of a result: do not change them. num_workers may change: predict.num_workers=6.
+output: outputs_v3/reproduce
+
+models:
+  00_full_seed42: {scorer: {checkpoint: weights/phdnet_v3_seed42.pt}}
+
+# Thresholds and temperatures come from FF++ val and stay fixed for every test set.
+calibration: {config: configs/eval/val.yaml, folder: val}
+
+stages:
+  ffpp:
+    config: configs/eval/ffpp_test.yaml
+    folder: test
+  celebdf:
+    config: configs/eval/cross_dataset.yaml
+    folder: test
+    only: [celebdf_v2]
+  cross:
+    config: configs/eval/cross_dataset.yaml
+    folder: test
+    only: [faceshifter_c23, faceshifter_c40, ffiw10k, dfdc, dfdcp, wilddeepfake, df40, dolos, real_on_real]
+  dfd:
+    config: configs/eval/cross_dataset.yaml
+    folder: test
+    only: [dfd_c23, dfd_c40]

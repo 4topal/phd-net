@@ -1,6 +1,6 @@
 """Class-balanced batch sampler: half real, half (SBI-slot + fake) per batch.
 
-Exact port of ``src_v3.dataset_v3.BalancedBatchSamplerV3`` over :class:`FrameRecord`. It keeps a
+Exact port of ``phdnet.training.dataset.BalancedBatchSamplerV3`` over :class:`FrameRecord`. It keeps a
 private ``random.Random(seed)``; SBI slots are emitted as ``real_index + len(records)``, which
 :class:`phdnet.data.dataset.FrameDataset` interprets as forced-SBI samples.
 """

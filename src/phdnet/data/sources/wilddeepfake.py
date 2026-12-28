@@ -27,7 +27,7 @@ class WildDeepfakeParams(SourceParams):
 
 
 def find_sequences(base_dir: str) -> list[tuple[str, list[str]]]:
-    """(folder, naturally sorted image paths) for every folder that holds images, in src_v3 order."""
+    """(folder, naturally sorted image paths) for every folder that holds images, in the reference order."""
     if not base_dir or not os.path.isdir(base_dir):
         return []
     sequences = []

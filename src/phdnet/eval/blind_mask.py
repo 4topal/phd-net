@@ -1,6 +1,6 @@
 """Blind_Center_Mask baseline: the mean of seeded FF++ training masks (benchmark protocol section 4).
 
-Frames and arithmetic are those of ``calibrate_on_ffpp_val`` in src_v3. Unlike src_v3 there is no
+Frames and arithmetic are those of ``calibrate_on_ffpp_val`` in the reference code. Unlike the reference there is no
 fallback to validation masks: if the training masks cannot be used, this raises.
 """
 

@@ -1,4 +1,4 @@
-"""Detection metrics of binary scores (definitions of src_v3/metrics_v3)."""
+"""Detection metrics of binary scores (definitions of phdnet.training.metrics)."""
 
 from __future__ import annotations
 

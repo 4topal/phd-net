@@ -1,4 +1,4 @@
-"""Image and mask I/O with the exact numerics of ``src_v3.dataset_v3``."""
+"""Image and mask I/O with the exact numerics of ``phdnet.training.dataset``."""
 
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ def resize_mask(mask: np.ndarray, target_size: int) -> np.ndarray:
 def load_binary_mask(path: Path | str | None, invert_polarity: bool, target_size: int) -> np.ndarray | None:
     """Load a grayscale mask, optionally invert it, resize, and binarise to {0, 255} uint8.
 
-    Returns None when there is no path or the file cannot be read (legacy behaviour: the caller
+    Returns None when there is no path or the file cannot be read (reference behaviour: the caller
     then treats the sample as having no mask).
     """
     if path is None:

@@ -14,6 +14,6 @@ class Ffiw10kSource(ExtractorSource):
 
     @classmethod
     def manifest_candidates(cls, paths):
-        # src_v3 also accepts a "ffiw" folder
+        # The reference also accepts a "ffiw" folder
         file_name = "manifest_ffiw10k_v3.json"
         return [paths.processed / "ffiw10k" / file_name, paths.processed / "ffiw" / file_name, paths.processed / file_name]

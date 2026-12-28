@@ -1,4 +1,4 @@
-"""Localization metrics from per-frame mask statistics (groups and names of src_v3).
+"""Localization metrics from per-frame mask statistics (groups and names of the reference code).
 
 Tampered group: fake frames that have target pixels (a fake without an annotation has none).
 Authentic group: every real frame. Image-level scores from the mask use all frames.
@@ -24,14 +24,14 @@ ALL_IMAGE_KEYS = ("image_auc_from_mask_mean", "image_auc_from_mask_top5pct", "im
 
 
 def _ratio(numerator: np.ndarray, denominator: np.ndarray, empty: float) -> np.ndarray:
-    """Element-wise ratio; ``empty`` where there is nothing to divide by (per-frame convention of src_v3)."""
+    """Element-wise ratio; ``empty`` where there is nothing to divide by (per-frame convention of the reference code)."""
     out = np.full(numerator.shape, empty, dtype=np.float64)
     np.divide(numerator, denominator, out=out, where=denominator > 0)
     return out
 
 
 def _running_sum(values: np.ndarray) -> float:
-    """Left-to-right sum, the order in which src_v3 accumulates over frames."""
+    """Left-to-right sum, the order in which the reference accumulates over frames."""
     return float(np.cumsum(values, dtype=np.float64)[-1])
 
 
@@ -64,7 +64,7 @@ def _tampered(stats: PixelStats) -> dict[str, Any]:
     fn = positive - tp
     tn = pixels - tp - fp - fn
     iou = _ratio(tp, tp + fp + fn, 0.0)
-    # Background IoU as src_v3 defines it: tn over everything that is not a true positive.
+    # Background IoU as the reference defines it: tn over everything that is not a true positive.
     background_iou = _ratio(tn, pixels - tp, 1.0)
     result["dice_at_0.50"] = float(np.mean(_ratio(2 * tp, 2 * tp + fp + fn, 0.0)))
     result["iou_at_0.50"] = float(np.mean(iou))

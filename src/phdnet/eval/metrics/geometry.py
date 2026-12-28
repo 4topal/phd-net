@@ -1,4 +1,4 @@
-"""Geometry of the contrastive embedding (definitions of src_v3 ``compute_embedding_geometry``)."""
+"""Geometry of the contrastive embedding (definitions of the reference ``compute_embedding_geometry``)."""
 
 from __future__ import annotations
 

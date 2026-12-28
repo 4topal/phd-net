@@ -5,6 +5,8 @@ PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IMAGE="${PHD_NET_IMAGE:-localhost/phd-net-dev:latest}"
 USE_GPU=0
 BUILD_IMAGE=0
+OFFLINE=0
+PORT=""
 
 while (($#)); do
     case "$1" in
@@ -16,6 +18,14 @@ while (($#)); do
             BUILD_IMAGE=1
             shift
             ;;
+        --offline)
+            OFFLINE=1
+            shift
+            ;;
+        --port)
+            PORT="${2:?--port bir sayı ister}"
+            shift 2
+            ;;
         *)
             break
             ;;
@@ -23,7 +33,7 @@ while (($#)); do
 done
 
 if (($# < 1)); then
-    echo "Kullanım: ./run.sh [--build] [--gpu] src/phdnet/cli.py <komut> [argümanlar...]" >&2
+    echo "Kullanım: ./run.sh [--build] [--gpu] [--offline | --port N] src/phdnet/cli.py <komut> [argümanlar...]" >&2
     exit 2
 fi
 
@@ -90,6 +100,19 @@ if [[ -n "${CELEBDF_HOST}" && -d "${CELEBDF_HOST}" ]]; then
     EXTRA_ENV_ARGS+=(--env "PHD_NET_CELEBDF=/datasets_celebdf")
 fi
 
+if ((OFFLINE)) && [[ -n "${PORT}" ]]; then
+    echo "--offline ve --port birlikte kullanılamaz." >&2
+    exit 2
+fi
+# --offline: no network at all. --port N: the page of the demo server, reachable only from this computer.
+NETWORK_ARGS=()
+if ((OFFLINE)); then
+    NETWORK_ARGS+=(--network none --env HF_HUB_OFFLINE=1)
+fi
+if [[ -n "${PORT}" ]]; then
+    NETWORK_ARGS+=(--init --publish "127.0.0.1:${PORT}:${PORT}" --env HF_HUB_OFFLINE=1)
+fi
+
 GPU_ARGS=()
 if ((USE_GPU)); then
     GPU_ARGS+=(--device nvidia.com/gpu=all)
@@ -98,9 +121,12 @@ fi
 exec podman run --rm \
     --shm-size 4g \
     ${GPU_ARGS[@]+"${GPU_ARGS[@]}"} \
+    ${NETWORK_ARGS[@]+"${NETWORK_ARGS[@]}"} \
     "${MOUNT_ARGS[@]}" \
     --workdir /workspace \
     --env PYTHONPATH=/workspace/src:/workspace \
+    --env MALLOC_MMAP_THRESHOLD_=1048576 \
+    --env HF_HOME=/workspace/models/hf_cache \
     --env "PHD_NET_DATASETS=${DATASETS_CONTAINER}" \
     ${EXTRA_ENV_ARGS[@]+"${EXTRA_ENV_ARGS[@]}"} \
     "${IMAGE}" \

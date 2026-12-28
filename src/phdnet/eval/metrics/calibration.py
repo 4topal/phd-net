@@ -1,4 +1,4 @@
-"""Decision thresholds and the temperature fitted on validation scores (definitions of src_v3)."""
+"""Decision thresholds and the temperature fitted on validation scores (definitions of the reference code)."""
 
 from __future__ import annotations
 

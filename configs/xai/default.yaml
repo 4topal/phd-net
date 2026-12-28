@@ -3,7 +3,7 @@
 catalog: ffpp_c23            # FF++ official test split, c23
 groups: [real, Deepfakes, Face2Face, FaceSwap, NeuralTextures]
 per_group: 32                # videos per group, one random frame each
-seed: 42                     # same frames as src_v3/xai_v3.py for the same seed
+seed: 42                     # same frames as the reference evaluation for the same seed
 device: cuda
 batch_size: 16
 cams: [layercam, gradcam, gradcampp]
@@ -17,7 +17,7 @@ analyses:
   - {kind: faithfulness_correlation, n_subsets: 24, grid: 8, seed: 42}
   - {kind: irof, grid: 8}
   - kind: stability
-    perturbations:           # levels of src_v3's PERTURBATION_PARAMS
+    perturbations:           # levels of the reference PERTURBATION_PARAMS
       GNC: {kind: gaussian_noise, variance: 0.01, seed_tag: GNC3}
       GB: {kind: gaussian_blur, kernel: 13}
       JPEG: {kind: jpeg, quality: 35}

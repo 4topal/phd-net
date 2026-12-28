@@ -1,7 +1,11 @@
-"""FaceForensics++ official 720/140/140 split (DeepfakeBench lists).
+"""FaceForensics++ official 720/140/140 split.
 
-Port of ``src_v3/config_v3.load_official_ffpp_splits`` and the membership logic of
-``src_v3/dataset_v3._filter_ffpp_official``. Unlike src_v3 this module is read-only: it never
+The lists are not part of this repository. They are read from the files published with the dataset
+(https://github.com/ondyari/FaceForensics/tree/master/dataset/splits: train.json, val.json, test.json,
+put into ``<FF++ folder>/splits/``) or from the DeepfakeBench JSON, which holds the same split.
+
+Port of ``phdnet.training.config.load_official_ffpp_splits`` and the membership logic of
+``phdnet.training.dataset._filter_ffpp_official``. Unlike the reference this module is read-only: it never
 writes the split cache. Membership uses base ids only: a video id belongs to a split when it is a
 base id of that split, or a pair ``a_b`` whose two parts are both base ids of that split.
 """
@@ -21,6 +25,9 @@ SPLIT_NAMES = ("train", "val", "test")
 EXPECTED_SIZES = {"train": 720, "val": 140, "test": 140}
 CACHE_SOURCE_TAG = "official_ffpp_deepfakebench"
 CACHE_RELATIVE = Path("splits") / "ffpp_official_splits.json"
+OFFICIAL_FOLDER = "splits"  # inside the FF++ folder
+OFFICIAL_URL = "https://github.com/ondyari/FaceForensics/tree/master/dataset/splits"
+OFFICIAL_SPLIT_HASH = "b688a09b7972d0d530b338452161ae2e37d24b4ca3c64262681fb4b1e49291fa"
 DEEPFAKEBENCH_JSON = "FaceForensics++.json"
 
 
@@ -113,6 +120,40 @@ def _base_sets_from_deepfakebench(path: Path) -> dict[str, set[str]]:
     return base_sets
 
 
+def official_files(paths: ProjectPaths) -> dict[str, Path]:
+    return {name: paths.ffpp / OFFICIAL_FOLDER / f"{name}.json" for name in SPLIT_NAMES}
+
+
+def missing_split_message(paths: ProjectPaths) -> str:
+    return (
+        f"official FF++ split not found. Download train.json, val.json and test.json from {OFFICIAL_URL} "
+        f"into {paths.ffpp / OFFICIAL_FOLDER}"
+    )
+
+
+def official_split_cache(paths: ProjectPaths) -> dict[str, Any]:
+    """The files published with FF++ (lists of ``[target, source]`` pairs) in the format of the split cache."""
+    files = official_files(paths)
+    if not all(path.is_file() for path in files.values()):
+        raise FileNotFoundError(missing_split_message(paths))
+    pairs: dict[str, list[list[str]]] = {}
+    for name, path in files.items():
+        try:
+            pairs[name] = [[str(a), str(b)] for a, b in json.loads(path.read_text(encoding="utf-8"))]
+        except (ValueError, TypeError) as exc:
+            raise SplitError(f"{path}: expected a list of id pairs") from exc
+    base_sets = {name: {ident for pair in pairs[name] for ident in pair} for name in SPLIT_NAMES}
+    cache: dict[str, Any] = {"source": CACHE_SOURCE_TAG, "split_hash": compute_split_hash(base_sets)}
+    for name in SPLIT_NAMES:
+        cache[name] = {
+            "base_ids": sorted(base_sets[name]),
+            "pair_ids": sorted({f"{x}_{y}" for a, b in pairs[name] for x, y in ((a, b), (b, a))}),
+        }
+    if not is_valid_split_cache(cache):
+        raise SplitError(f"{files['train'].parent}: not the official 720/140/140 split")
+    return cache
+
+
 class FfppSplits:
     """Official FF++ split membership. Read-only."""
 
@@ -123,7 +164,7 @@ class FfppSplits:
 
     @classmethod
     def from_paths(cls, paths: ProjectPaths) -> FfppSplits:
-        """Cache under the outputs root if valid, else the DeepfakeBench JSON (never writes)."""
+        """Cache under the outputs root if valid, else the DeepfakeBench JSON, else the official files (never writes)."""
         cache = paths.outputs / CACHE_RELATIVE
         if cache.is_file():
             try:
@@ -135,7 +176,7 @@ class FfppSplits:
                 return cls.from_cache_dict(cached, origin=str(cache))
         json_path = paths.deepfakebench_jsons / DEEPFAKEBENCH_JSON
         if not json_path.is_file():
-            raise FileNotFoundError(f"official FF++ split JSON not found: {json_path}")
+            return cls.from_cache_dict(official_split_cache(paths), origin=str(paths.ffpp / OFFICIAL_FOLDER))
         base_sets = _base_sets_from_deepfakebench(json_path)
         return cls(base_sets, compute_split_hash(base_sets), origin=str(json_path))
 

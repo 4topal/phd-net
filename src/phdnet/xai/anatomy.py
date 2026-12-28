@@ -11,7 +11,7 @@ from phdnet.xai.cam import SIZE
 from phdnet.xai.context import ANALYSES, NO_FREQUENCY, NO_MASK_HEAD, NO_PHASE, SampleAnalysis, SampleContext
 from phdnet.xai.values import Undefined
 
-# (top, bottom, left, right) as fractions of the image; CANONICAL_FACE_REGIONS_224 of src_v3.
+# (top, bottom, left, right) as fractions of the image; CANONICAL_FACE_REGIONS_224 of the reference code.
 FACE_REGIONS = {
     "eyes": (0.40, 0.54, 0.28, 0.72),
     "nose": (0.52, 0.69, 0.42, 0.58),

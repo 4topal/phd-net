@@ -102,7 +102,7 @@ class _Run:
 
 
 def evenly_spaced_indices(n: int, max_n: int | None) -> np.ndarray:
-    """``_cap_indices`` of src_v3: at most ``max_n`` evenly spaced indices of ``range(n)``."""
+    """``_cap_indices`` of the reference code: at most ``max_n`` evenly spaced indices of ``range(n)``."""
     if n <= 0:
         return np.empty((0,), dtype=np.int64)
     if max_n is None or max_n <= 0 or n <= max_n:

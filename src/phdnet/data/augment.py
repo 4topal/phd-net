@@ -1,6 +1,6 @@
 """Synchronized image + mask augmentation (flip, crop, colour, blur, JPEG simulation, erasing).
 
-Draws from the global ``random`` module in the exact order of ``src_v3.dataset_v3``.
+Draws from the global ``random`` module in the exact order of ``phdnet.training.dataset``.
 """
 
 from __future__ import annotations

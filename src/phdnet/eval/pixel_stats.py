@@ -1,6 +1,6 @@
 """Per-frame statistics of predicted masks, from which every pixel metric is computed later.
 
-The definitions are those of ``compute_pixel_localization_metrics`` in src_v3, taken one frame at a
+The definitions are those of ``compute_pixel_localization_metrics`` in the reference code, taken one frame at a
 time. The frames of a batch are processed in a thread pool: NumPy and OpenCV release the GIL in the
 heavy parts.
 """
@@ -45,7 +45,7 @@ def _filtered(image: np.ndarray) -> np.ndarray:
 
 
 def compute_ssim(prob: np.ndarray, target: np.ndarray) -> float:
-    """SSIM of two 2D float64 maps in [0, 1]; same value as ``compute_ssim_2d`` of src_v3.
+    """SSIM of two 2D float64 maps in [0, 1]; same value as ``compute_ssim_2d`` of the reference code.
 
     For an empty target every filtered term that involves it is exactly zero, so three of the five
     filter passes are skipped.

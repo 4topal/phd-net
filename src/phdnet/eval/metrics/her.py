@@ -25,7 +25,7 @@ def cohens_d(first: np.ndarray, second: np.ndarray) -> float:
 
 
 def her_stats(her: np.ndarray, label: np.ndarray) -> dict[str, Any]:
-    """``cohens_d`` is real minus fake, as in src_v3. Frames without a finite HER are left out."""
+    """``cohens_d`` is real minus fake, as in the reference code. Frames without a finite HER are left out."""
     values = np.asarray(her, dtype=np.float64).ravel()
     y = np.asarray(label, dtype=np.int64).ravel()
     if values.shape != y.shape:

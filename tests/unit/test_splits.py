@@ -5,7 +5,7 @@ import json
 import pytest
 
 from phdnet.data.splits import FfppSplits, SplitError, compute_split_hash, is_valid_split_cache
-from tests.data_fixtures import TEST_IDS, TRAIN_IDS, VAL_IDS, make_paths, split_cache, write_split_cache
+from tests.data_fixtures import TEST_IDS, TRAIN_IDS, VAL_IDS, make_paths, split_cache, write_official_split, write_split_cache
 
 
 @pytest.fixture
@@ -69,7 +69,7 @@ def test_from_paths_falls_back_to_json_and_never_writes_cache(tmp_path):
     json_path.parent.mkdir(parents=True)
     json_path.write_text(json.dumps(_deepfakebench_json()), encoding="utf-8")
     splits = FfppSplits.from_paths(paths)
-    # ids absent from every list are put in train, as in src_v3
+    # ids absent from every list are put in train, as in the reference code
     assert splits.split_of("005") == "train" and splits.split_of("006") == "train"
     assert len(splits.base_ids("train")) == 720
     expected = compute_split_hash({s: set(splits.base_ids(s)) for s in ("train", "val", "test")})
@@ -101,5 +101,34 @@ def test_json_with_wrong_sizes_raises(tmp_path):
     json_path = paths.deepfakebench_jsons / "FaceForensics++.json"
     json_path.parent.mkdir(parents=True)
     json_path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(SplitError):
+        FfppSplits.from_paths(paths)
+
+
+def test_from_paths_reads_the_official_files(tmp_path):
+    paths = make_paths(tmp_path)
+    split_hash = write_official_split(paths)
+    splits = FfppSplits.from_paths(paths)
+    assert splits.split_hash == split_hash and splits.origin == str(paths.ffpp / "splits")
+    assert splits.base_ids("test") == frozenset(TEST_IDS)
+    assert not paths.outputs.exists()
+
+
+def test_official_files_come_after_the_cache_and_the_json(tmp_path):
+    paths = make_paths(tmp_path)
+    write_official_split(paths)
+    json_path = paths.deepfakebench_jsons / "FaceForensics++.json"
+    json_path.parent.mkdir(parents=True)
+    json_path.write_text(json.dumps(_deepfakebench_json(())), encoding="utf-8")
+    assert FfppSplits.from_paths(paths).origin == str(json_path)
+    cache = write_split_cache(paths)
+    assert FfppSplits.from_paths(paths).origin == str(cache)
+
+
+@pytest.mark.parametrize("content", ["{}", "[]", "[[\"000\", \"001\", \"002\"]]", "not json"])
+def test_broken_official_files_raise(tmp_path, content):
+    paths = make_paths(tmp_path)
+    write_official_split(paths)
+    (paths.ffpp / "splits" / "val.json").write_text(content, encoding="utf-8")
     with pytest.raises(SplitError):
         FfppSplits.from_paths(paths)

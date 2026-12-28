@@ -1,8 +1,8 @@
-"""Per-dataset extraction job builders (ports of the ``_run_*`` functions in ``src_v3.extractor_v3``).
+"""Per-dataset extraction job builders (ports of the ``_run_*`` functions in the reference extractor).
 
 A builder walks the raw dataset and returns the ordered job list plus the dataset-specific
 manifest metadata. Nothing is decoded here. The selector and mask reducer names default to what
-src_v3 used for the dataset and can be replaced per dataset through ``ExtractConfig``.
+the reference used for the dataset and can be replaced per dataset through ``ExtractConfig``.
 """
 
 from __future__ import annotations
@@ -166,7 +166,7 @@ def faceshifter_videos_dir(config: ExtractConfig, paths: ProjectPaths, ffpp_root
 def build_ffpp(config: ExtractConfig, paths: ProjectPaths) -> JobPlan:
     """FF++ reals (youtube) and the four manipulations.
 
-    ``split`` is always None and ``rel_dir`` starts with ``unsplit``: src_v3's split lookup never
+    ``split`` is always None and ``rel_dir`` starts with ``unsplit``: the reference split lookup never
     matched (see docs), the real data was extracted that way and the official split is assigned
     later by ``phdnet.data.sources.ffpp``.
     """
@@ -347,7 +347,7 @@ def parse_celebdf_line(raw_line: str) -> tuple[int | None, str] | None:
 def build_celebdf(config: ExtractConfig, paths: ProjectPaths) -> JobPlan:
     """The official 518-video Celeb-DF test list.
 
-    Fixes src_v3, which looked for files named after the whole line, list label included, and so
+    Fixes the reference code, which looked for files named after the whole line, list label included, and so
     resolved no video. Missing videos are an error unless ``allow_missing_videos`` is set.
     """
     root = _require_root(paths.celebdf, "Celeb-DF")

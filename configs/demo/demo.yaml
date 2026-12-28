@@ -1,0 +1,12 @@
+# Settings of `phdnet demo` and `phdnet analyze` (src/phdnet/demo/config.py, DemoConfig).
+checkpoint: weights/phdnet_v3_seed42.pt
+calibration: configs/seed42/calibration.json   # thresholds fitted on the FF++ validation split
+extract_config: configs/extract/retinaface_32f.yaml  # same face crops as the measured data
+examples: configs/demo/examples.yaml
+expected: configs/seed42/expected.json   # results shown under "Başarı ve sınırlar"
+device: auto          # cuda when available, else cpu
+input_size: 224
+batch_size: 32        # as the measurement
+display_max_side: 1280
+max_upload_mb: 200
+max_kept_results: 10

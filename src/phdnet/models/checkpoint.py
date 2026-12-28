@@ -1,4 +1,4 @@
-"""Loading of ``src_v3`` training checkpoints and the phdnet checkpoint format.
+"""Loading of training checkpoints and the phdnet checkpoint format.
 
 Both are read with ``torch.load(weights_only=True)`` and loaded with ``strict=True``; there is
 no key guessing and no partial loading.
@@ -29,7 +29,7 @@ FORMAT_VERSION = 1
 _TRAINING_STATE_KEYS = ("model_state_dict", "ema_state_dict", "optimizer_state_dict")
 
 # What each ``--ablation`` mode of src/phasefreq_net.py changes relative to the full model.
-_LEGACY_MODES: dict[str, dict[str, Any]] = {
+_ABLATION_MODES: dict[str, dict[str, Any]] = {
     "full": {},
     "no_ccm": {},  # a loss setting: the network is the full one
     "no_qpc": {"phase": None},
@@ -48,17 +48,17 @@ class LoadedCheckpoint:
     meta: dict[str, Any]
 
 
-def config_from_legacy(args: Mapping[str, Any], ablation_mode: str) -> ModelConfig:
+def config_from_args(args: Mapping[str, Any], ablation_mode: str) -> ModelConfig:
     """Model config of a ``train_v3`` run, from its stored command line arguments.
 
     ``pretrained`` is False because the weights come from the checkpoint file.
     """
     family = args["model"]
     if family != "phdnet":
-        raise ValueError(f"unknown legacy model '{family}'")
-    if ablation_mode not in _LEGACY_MODES:
-        raise ValueError(f"unknown ablation mode '{ablation_mode}'; known: {', '.join(sorted(_LEGACY_MODES))}")
-    parts: dict[str, Any] = {"frequency": LFGConfig(), **_LEGACY_MODES[ablation_mode]}
+        raise ValueError(f"unknown model '{family}'")
+    if ablation_mode not in _ABLATION_MODES:
+        raise ValueError(f"unknown ablation mode '{ablation_mode}'; known: {', '.join(sorted(_ABLATION_MODES))}")
+    parts: dict[str, Any] = {"frequency": LFGConfig(), **_ABLATION_MODES[ablation_mode]}
     # As in src, each flag only matters when the part it modifies exists.
     if isinstance(parts["frequency"], LFGConfig):
         parts["frequency"] = LFGConfig(freq_drop_prob=args["freq_drop_prob"], disable_her=args["disable_her"])
@@ -80,7 +80,7 @@ def load_checkpoint(path: str | Path, device: str | torch.device = "cpu") -> Loa
     if "format" in data:
         config, meta = _read_current(data, path)
     else:
-        config, meta = _read_legacy(data, path)
+        config, meta = _read_training(data, path)
     model = build_model(config.weights_from_file())
     model.load_state_dict(data["model_state_dict"], strict=True)
     model.config = config
@@ -113,12 +113,12 @@ def _read_current(data: dict[str, Any], path: str | Path) -> tuple[ModelConfig, 
     return parse_model_config(data["model_config"]), dict(data["meta"])
 
 
-def _read_legacy(data: dict[str, Any], path: str | Path) -> tuple[ModelConfig, dict[str, Any]]:
+def _read_training(data: dict[str, Any], path: str | Path) -> tuple[ModelConfig, dict[str, Any]]:
     missing = [key for key in ("args", "ablation_mode") if key not in data]
     if missing:
-        raise ValueError(f"{path}: legacy checkpoint lacks {', '.join(missing)}")
+        raise ValueError(f"{path}: training checkpoint lacks {', '.join(missing)}")
     args, mode = data["args"], data["ablation_mode"]
     if args.get("ablation", mode) != mode:
         raise ValueError(f"{path}: ablation_mode '{mode}' contradicts args.ablation '{args['ablation']}'")
     meta = {key: value for key, value in data.items() if key not in _TRAINING_STATE_KEYS}
-    return config_from_legacy(args, mode), meta
+    return config_from_args(args, mode), meta

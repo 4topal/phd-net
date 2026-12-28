@@ -22,10 +22,10 @@ paper_assets/
 *.npy
 *.npz
 
-# Model Weights and Checkpoints (except bundled 228KB face detector and final weights/phdnet.pt)
+# Model Weights and Checkpoints (except the 228 KB face detector and the published model)
 checkpoints/
 *.pt
-!weights/phdnet.pt
+!weights/phdnet_v3_seed42.pt
 *.pth
 *.ckpt
 *.safetensors

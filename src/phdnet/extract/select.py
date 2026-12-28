@@ -1,4 +1,4 @@
-"""Face selection per frame (ports of ``select_*`` in ``src_v3.extractor_v3``)."""
+"""Face selection per frame (ports of ``select_*`` in the reference extractor)."""
 
 from __future__ import annotations
 

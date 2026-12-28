@@ -1,4 +1,4 @@
-# H.264 CRF sweep of docs/phdnet_benchmark_protokolu.md section 5. src_v3 used other levels
+# H.264 CRF sweep of docs/phdnet_benchmark_protokolu.md section 5. The reference used other levels
 # (CRF_SWEEP_LEVELS 0,18,23,32,40). Needs the ffmpeg binary, which the container does not have yet:
 # the run fails up front instead of reporting clean images as robust.
 # Compare with the clean run of robustness.yaml (same frames).

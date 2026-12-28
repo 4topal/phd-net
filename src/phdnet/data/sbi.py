@@ -3,7 +3,7 @@
 This is NOT the official SBI implementation: it blends a perturbed copy of a real face into the
 original inside a random face region (skin, ellipse, rounded box or polygon) with a soft alpha
 mask. Randomness comes from the global ``random`` module in the same call order as
-``src_v3.dataset_v3`` so that results are reproducible against the legacy pipeline.
+``phdnet.training.dataset`` so that results are reproducible against the training pipeline.
 """
 
 from __future__ import annotations

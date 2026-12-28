@@ -1,4 +1,4 @@
-# Settings the data in data/processed_v3 was extracted with (src_v3 extractor, RetinaFace).
+# Settings the data in data/processed_v3 was extracted with (the reference extractor, RetinaFace).
 detector: retinaface
 retinaface_backend: retinaface_pytorch
 score_threshold: 0.5

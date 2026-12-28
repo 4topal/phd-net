@@ -1,8 +1,8 @@
-"""Frame dataset over :class:`FrameRecord` with legacy-equivalent train/eval semantics.
+"""Frame dataset over :class:`FrameRecord` with training-equivalent train/eval semantics.
 
-Intentional difference from ``src_v3.UnifiedForensicsDatasetV3``: the unused ``transform_fn`` hook
+Intentional difference from ``phdnet.training.dataset.UnifiedForensicsDatasetV3``: the unused ``transform_fn`` hook
 is gone (it was ``None`` at every call site). Random draws use the global ``random`` module in the
-same order as src_v3, so seeding it reproduces the legacy samples.
+same order as the reference code, so seeding it reproduces the training samples.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ class DatasetConfig(StrictModel):
     include_nt_mask: bool = False
     invert_mask_polarity: bool = False
     masked_manipulations: tuple[str, ...] = CLEAN_MASKED_MANIPULATIONS
-    # A record that names a mask file which cannot be read is a data error. src_v3 silently
+    # A record that names a mask file which cannot be read is a data error. The reference silently
     # trained/evaluated such samples without a mask; set False only to reproduce that.
     strict_masks: bool = True
 

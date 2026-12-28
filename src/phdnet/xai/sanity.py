@@ -22,7 +22,7 @@ _METRICS = {"pearson": pearson, "spearman": spearman, "ssim": ssim}
 
 
 # Parameters that belong to no standard layer, with the value the model gives them at construction.
-# src_v3 filled the gammas with Kaiming noise, which turns near-zero gates into large ones: that is not
+# The reference filled the gammas with Kaiming noise, which turns near-zero gates into large ones: that is not
 # an untrained block but a broken one. Intentional difference.
 _INITIAL_VALUES = {"gamma_s": 0.0, "gamma_f": 0.0}
 

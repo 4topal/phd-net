@@ -1,6 +1,6 @@
 """Robustness perturbations: uint8 RGB in, uint8 RGB out, deterministic per image.
 
-The arithmetic is that of ``apply_perturbation_rgb`` / ``_apply_h264_crf`` in src_v3 (byte-identical
+The arithmetic is that of ``apply_perturbation_rgb`` / ``_apply_h264_crf`` in the reference (byte-identical
 outputs, except JPEG: see there), but each perturbation takes its strength as an explicit value instead of a level index.
 New perturbations are added by registering a :class:`Perturbation` subclass in ``PERTURBATIONS``.
 """
@@ -103,7 +103,7 @@ class Blockwise(Perturbation):
 
     kind: Literal["blockwise"] = "blockwise"
     count: int = Field(ge=0)
-    seed_tag: str = "BW"  # src_v3 used "BW<level index>"
+    seed_tag: str = "BW"  # The reference used "BW<level index>"
 
     def _apply(self, rgb: np.ndarray) -> np.ndarray:
         arr = _unit(rgb)
@@ -124,7 +124,7 @@ class GaussianNoise(Perturbation):
 
     kind: Literal["gaussian_noise"] = "gaussian_noise"
     variance: float = Field(ge=0.0)
-    seed_tag: str = "GNC"  # src_v3 used "GNC<level index>"
+    seed_tag: str = "GNC"  # The reference used "GNC<level index>"
 
     def _apply(self, rgb: np.ndarray) -> np.ndarray:
         arr = _unit(rgb)
@@ -156,7 +156,7 @@ class Jpeg(Perturbation):
     quality: int = Field(ge=1, le=100)
 
     def _apply(self, rgb: np.ndarray) -> np.ndarray:
-        # src_v3 passed RGB to OpenCV, which expects BGR: red and blue were swapped inside the codec, so
+        # The reference passed RGB to OpenCV, which expects BGR: red and blue were swapped inside the codec, so
         # the chroma was compressed with the wrong weights. Intentional difference.
         bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
         ok, encoded = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), self.quality])

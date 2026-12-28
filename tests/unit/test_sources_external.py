@@ -69,7 +69,7 @@ def test_dfdc_frame_subsampling_matches_linspace(paths):
     _dfdc_tree(paths, n_frames=10)
     records, _ = make_converter("dfdc", {"expected_videos": None, "max_frames_per_video": 4}).convert(paths)
     kept = [r.frame_index for r in records if r.video_id == "DFDC_Real/r1"]
-    assert kept == list(range(4))  # indexes are renumbered after subsampling, as src_v3 does
+    assert kept == list(range(4))  # indexes are renumbered after subsampling, as the reference does
     assert [r.face_path for r in records if r.video_id == "DFDC_Real/r1"] == [
         f"DFDC/r1/{i:03d}.png" for i in sorted({int(round(float(x))) for x in np.linspace(0, 9, 4)})
     ]
@@ -99,7 +99,7 @@ def test_dfdcp_classes_keep_fake_a_and_b_apart(paths):
     assert {r.dataset for r in records} == {"dfdcp"}
 
 
-def test_json_candidates_follow_src_v3_order(paths):
+def test_json_candidates_follow_the_expected_order(paths):
     cands = SOURCES.get("dfdc").json_candidates(paths)
     assert cands[0] == paths.dfdc / "DFDC.json" and cands[1] == paths.datasets / "DFDC.json"
 

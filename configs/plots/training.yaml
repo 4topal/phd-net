@@ -1,4 +1,4 @@
-# Training and gate evolution from the src_v3 histories (works on existing files):
+# Training and gate evolution from the reference histories (works on existing files):
 #   phdnet plot --config configs/plots/training.yaml
 output: outputs_v3/figures
 models: [PHD-Net, Baseline]   # position fixes the colour of a model in every figure

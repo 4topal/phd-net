@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PHD-Net: sahte yüz tespiti</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<aside>
+  <header>
+    <h1>PHD-Net</h1>
+    <p>Sahte yüz tespiti</p>
+  </header>
+  <section>
+    <h2>Örnek videolar</h2>
+    <ul class="thumbs" id="examples-ffpp"></ul>
+  </section>
+  <section>
+    <h2>Zor koşullar</h2>
+    <ul class="thumbs" id="examples-hard"></ul>
+  </section>
+  <footer>
+    <label class="upload" for="file">Kendi dosyanızı seçin</label>
+    <input type="file" id="file" hidden>
+    <p id="limit"></p>
+    <button type="button" class="link" id="about-open">Başarı ve sınırlar</button>
+  </footer>
+</aside>
+
+<main>
+  <section class="card input">
+    <div class="card-head">
+      <h2 id="source-title">Video</h2>
+      <label class="switch" id="mask-control" hidden><input type="checkbox" id="mask-on" checked><span>İşaretlenen bölgeyi göster</span></label>
+    </div>
+    <div class="stage" id="stage">
+      <p class="placeholder" id="source-empty">Soldan bir video seçin.</p>
+      <video id="video" muted playsinline preload="auto" hidden></video>
+      <div class="layers" id="layers" hidden>
+        <img id="frame-image" alt="Seçili kare, bulunan yüz beyaz çerçevede">
+        <img id="frame-mask" alt="Modelin işaretlediği bölge" hidden>
+      </div>
+    </div>
+    <div class="transport" id="transport" hidden>
+      <button type="button" id="play" aria-label="Oynat"></button>
+      <p id="frame-title"></p>
+    </div>
+    <div class="timeline" id="timeline-panel" hidden>
+      <svg id="timeline" tabindex="0" role="img" aria-label="Kare kare sahtelik skoru; sağ ve sol ok tuşlarıyla gezilir"></svg>
+    </div>
+  </section>
+
+  <section class="card output">
+    <div class="intro" id="intro">
+      <h2>Bu videodaki yüz gerçek mi?</h2>
+      <ol>
+        <li>Bir video seçin.</li>
+        <li>Sistem videodan 32 kare alır, yüzleri bulur ve her birini inceler.</li>
+        <li>Yüzün sahte olup olmadığını ve değiştirilen bölgeyi gösterir.</li>
+      </ol>
+      <p>İnceleme bu bilgisayarda yapılır; video hiçbir yere gönderilmez.</p>
+    </div>
+    <div class="progress" id="progress" hidden>
+      <p id="progress-text"></p>
+      <div class="track"><div id="progress-bar"></div></div>
+    </div>
+    <p class="error" id="error" role="alert" hidden></p>
+
+    <div id="decision" hidden>
+      <div class="verdict" id="verdict-box" aria-live="polite">
+        <strong id="verdict"></strong>
+        <p id="explanation"></p>
+      </div>
+      <div class="gauge" id="gauge">
+        <p><span>Sahtelik skoru</span> <b id="score"></b></p>
+        <svg id="bar" role="img" aria-label="Skor ve karar eşiği"></svg>
+      </div>
+      <div class="truth" id="truth" hidden>
+        <strong id="truth-verdict"></strong>
+        <p id="truth-source"></p>
+      </div>
+      <div class="regions" id="regions">
+        <figure>
+          <div class="tile"><img id="face" alt="Yakından yüz"></div>
+          <figcaption>İncelenen yüz</figcaption>
+        </figure>
+        <figure>
+          <div class="tile"><img id="face-under-mask" alt=""><img id="face-mask" alt="Modelin işaretlediği bölge"><p id="face-mask-none"></p></div>
+          <figcaption class="mark">Modelin işaretlediği bölge</figcaption>
+        </figure>
+        <figure id="truth-figure">
+          <div class="tile"><img id="face-under-truth" alt=""><img id="face-truth" alt="Gerçekte değiştirilen bölge"></div>
+          <figcaption class="real-mark">Gerçekte değiştirilen bölge</figcaption>
+        </figure>
+      </div>
+      <p class="note" id="meta"></p>
+    </div>
+  </section>
+</main>
+
+<dialog id="about" aria-labelledby="about-title">
+  <h2 id="about-title">Başarı ve sınırlar</h2>
+  <p>Soldaki videolar seçilmiş örneklerdir. Genel başarı, modelin eğitimde görmediği test verilerinde ölçüldü.</p>
+  <svg id="results" role="img" aria-label="Test kümelerinde video AUC değerleri"></svg>
+  <p class="note">Video AUC: 1, gerçek ve sahtelerin tam ayrıldığını; 0,5, rastgele tahmini gösterir. Değerler bu sayfadaki modele aittir.</p>
+  <ul>
+    <li>Model, FaceForensics++ videolarıyla eğitildi. Başka kaynaklı videolarda daha çok yanılır.</li>
+    <li>Güçlü sıkıştırma izleri siler ve başarıyı düşürür.</li>
+    <li>Skor bir olasılık değildir; karar tek başına kanıt sayılmaz.</li>
+    <li id="about-size"></li>
+  </ul>
+  <form method="dialog"><button>Kapat</button></form>
+</dialog>
+<script src="/static/app.js"></script>
+</body>
+</html>

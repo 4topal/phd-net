@@ -1,0 +1,27 @@
+# The 20 reported models. Arguments of src/phdnet/training/trainer.py.
+#   .\run.ps1 -Gpu src/phdnet/cli.py train --list
+#   .\run.ps1 -Gpu src/phdnet/cli.py train --run 00_full --seed 42
+common: [
+  --model, phdnet, --train_compression, c23,
+  --batch_size, "64", --num_workers, "4", --prefetch_factor, "2",
+  --epochs, "20", --min_epochs, "12", --early_stop_patience, "8", --warmup_epochs, "2",
+  --stage2_loc_epochs, "6",
+]
+
+runs:
+  00_full: {seeds: [42, 123, 456, 789, 1024], extra: [--ablation, full]}
+  01_no_qpc: {seeds: [42], extra: [--ablation, no_qpc]}
+  02_no_lfg: {seeds: [42], extra: [--ablation, no_lfg]}
+  03_classical_freq: {seeds: [42], extra: [--ablation, classical_freq]}
+  04_no_dfsc: {seeds: [42], extra: [--ablation, no_dfsc]}
+  05_no_ccm: {seeds: [42], extra: [--ablation, no_ccm]}
+  06_no_p7: {seeds: [42], extra: [--ablation, full, --lambda_rrr, "0.0", --lambda_weak_mask, "0.0"]}
+  08_no_loc: {seeds: [42], extra: [--ablation, full, --lambda_dice, "0.0", --lambda_rrr, "0.0", --lambda_weak_mask, "0.0", --stage2_loc_epochs, "0"]}
+  09_monochrome_pc: {seeds: [42], extra: [--ablation, monochrome_pc]}
+  10_no_sbi: {seeds: [42], extra: [--ablation, full, --sbi_mode, none]}
+  11_sbi_full_face: {seeds: [42], extra: [--ablation, full, --sbi_mode, full_face]}
+  12_no_freqdrop: {seeds: [42], extra: [--ablation, full, --freq_drop_prob, "0.0"]}
+  13_no_her: {seeds: [42], extra: [--ablation, full, --disable_her]}
+  14_no_edge_guide: {seeds: [42], extra: [--ablation, full, --disable_edge_guide]}
+  15_bce_dice: {seeds: [42], extra: [--ablation, full, --loc_loss_mode, bce_dice]}
+  16_baseline: {seeds: [42], extra: [--ablation, baseline, --lambda_dice, "0.0", --lambda_ccm, "0.0", --lambda_rrr, "0.0", --lambda_weak_mask, "0.0", --stage2_loc_epochs, "0"]}

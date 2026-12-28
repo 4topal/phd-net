@@ -35,7 +35,7 @@ class DeepfakeBenchSource(SourceConverter):
 
     The same video id can appear under two classes (DFDCP_FakeA / DFDCP_FakeB point at different
     files), so ``video_id`` is ``<class>/<video>``. Frames listed in the JSON but absent on disk
-    are skipped and counted (``missing_frames`` in the header), as src_v3 does.
+    are skipped and counted (``missing_frames`` in the header), as the reference does.
     """
 
     json_name: ClassVar[str]
@@ -46,7 +46,7 @@ class DeepfakeBenchSource(SourceConverter):
     @classmethod
     def json_candidates(cls, paths: ProjectPaths) -> list[Path]:
         root = paths.dfdc
-        # src_v3 order; its last candidate (<project>/datasets/dfdc) is dropped: it only ever hid a
+        # The reference order; its last candidate (<project>/datasets/dfdc) is dropped: it only ever hid a
         # misconfigured datasets root behind the project's own folder.
         return [root / cls.json_name, root.parent / cls.json_name, root / "dfdc" / cls.json_name]
 

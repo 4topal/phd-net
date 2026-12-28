@@ -44,7 +44,7 @@ def _band(band: int) -> Callable[[dict[str, Any]], float]:
 
 
 # (title, [(line label, line style, reader)]). Video AUC is what checkpoints are selected by. Histories
-# of src_v3 computed it over 140 reals and 140 fakes, each fake averaging the four manipulations of a
+# of the reference computed it over 140 reals and 140 fakes, each fake averaging the four manipulations of a
 # source pair (their "n_videos: 2" comes from a separate, unused call with shuffled arguments).
 PANELS: tuple[tuple[str, tuple[tuple[str, str, Callable], ...]], ...] = (
     ("Training loss", (("", "-", lambda e: _value(e, "train_loss")),)),

@@ -15,17 +15,16 @@ _DELEGATED = {
     "metrics": ("phdnet.eval.evaluate", "compute metrics from prediction files"),
     "calibrate": ("phdnet.eval.calibrate", "temperatures and thresholds from validation predictions"),
     "measure": ("phdnet.eval.measure", "predict, calibrate and compute metrics for many models (resumable)"),
+    "reproduce": ("phdnet.eval.reproduce", "measure the published seed-42 model and check it against the expected results"),
     "report": ("phdnet.eval.report", "turn metric files into tables"),
     "compare": ("phdnet.stats.compare", "test runs against a baseline on the same videos"),
     "seeds": ("phdnet.stats.seeds", "mean and interval of metrics over training seeds"),
     "plot": ("phdnet.plots.run", "draw the protocol figures"),
     "profile": ("phdnet.profiling.run", "parameters, MACs/FLOPs and latency of a model"),
     "xai": ("phdnet.xai.run", "explainability analyses"),
-}
-
-# subcommand -> phase that implements it
-_FUTURE = {
-    "train": "P6",
+    "train": ("phdnet.training.run", "train one of the 20 reported models"),
+    "analyze": ("phdnet.demo.analyze", "decision, frame scores and mask overlays for one video or image"),
+    "demo": ("phdnet.demo.server", "local web page for the same analysis"),
 }
 
 
@@ -64,9 +63,6 @@ def _build_parser() -> argparse.ArgumentParser:
     for name, (_, description) in _DELEGATED.items():
         sub.add_parser(name, help=description)  # listed in --help; main() forwards before parsing
 
-    for name, phase in _FUTURE.items():
-        stub = sub.add_parser(name, help=f"not implemented yet (phase {phase})")
-        stub.add_argument("args", nargs=argparse.REMAINDER)
     return parser
 
 
@@ -184,8 +180,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _predict(args)
     if args.command == "blind-mask":
         return _blind_mask(args)
-    sys.stderr.write(f"{args.command}: not implemented yet (phase {_FUTURE[args.command]})\n")
-    return 2
+    raise AssertionError(args.command)
 
 
 if __name__ == "__main__":

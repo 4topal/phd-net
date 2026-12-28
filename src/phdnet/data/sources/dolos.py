@@ -45,7 +45,7 @@ class DolosSource(SourceConverter):
     """Masks are looked up by image stem, first in the method's own ``masks/test`` folder. Their polarity is
     inverted (black = inpainted), so every record sets ``invert_mask_polarity``.
 
-    src_v3 only looked in shared ``masks`` folders, which the dataset does not have: it never found a mask.
+    The reference only looked in shared ``masks`` folders, which the dataset does not have: it never found a mask.
     Intentional difference."""
 
     name = "dolos"
@@ -82,7 +82,7 @@ class DolosSource(SourceConverter):
             mask = mask_index.get(stem)
             face_path = rel_to_root(image, paths.dolos)
             key = (face_path, label, manipulation)
-            if key in seen:  # src_v3 dedupes on (file, label, manipulation)
+            if key in seen:  # The reference dedupes on (file, label, manipulation)
                 return
             seen.add(key)
             records.append(

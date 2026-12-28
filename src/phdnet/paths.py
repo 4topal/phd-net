@@ -1,6 +1,6 @@
 """Single place that reads environment variables for locations.
 
-Resolution semantics mirror ``src_v3/config_v3.py`` exactly.
+Resolution semantics mirror ``phdnet.training.config`` exactly.
 """
 
 from __future__ import annotations
@@ -94,7 +94,7 @@ def processed_root() -> Path:
 
 
 def manifests_root() -> Path:
-    """Manifest v2 files (phdnet only; src_v3 has no counterpart)."""
+    """Manifest v2 files (phdnet only; the reference has no counterpart)."""
     configured = _resolve_env_path("PHD_NET_MANIFESTS")
     if configured is not None:
         return configured

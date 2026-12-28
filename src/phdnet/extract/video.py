@@ -1,4 +1,4 @@
-"""Frame sampling and reading (same fallbacks as ``src_v3.extractor_v3``)."""
+"""Frame sampling and reading (same fallbacks as the reference extractor)."""
 
 from __future__ import annotations
 

@@ -1,5 +1,5 @@
 # Every other benchmark of the catalog; one folder per benchmark under <output>.
-# Masks are summarised where evaluate_v3 computed pixel metrics (MASKED_BENCHMARKS).
+# Masks are summarised where the reference evaluation computed pixel metrics (MASKED_BENCHMARKS).
 extends: base.yaml
 masks: summary
 runs:

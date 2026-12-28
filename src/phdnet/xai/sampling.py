@@ -1,4 +1,4 @@
-"""Seeded choice of frames, identical to ``_load_real_samples`` of src_v3 for the same seed."""
+"""Seeded choice of frames, identical to ``_load_real_samples`` of the reference for the same seed."""
 
 from __future__ import annotations
 

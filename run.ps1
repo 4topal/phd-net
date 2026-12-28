@@ -1,6 +1,8 @@
 ﻿$ErrorActionPreference = 'Stop'
 $Build = $false
 $Gpu = $false
+$Offline = $false
+$Port = 0
 $Arguments = [System.Collections.Generic.List[string]]::new()
 foreach ($Argument in $args) { $Arguments.Add([string]$Argument) }
 
@@ -11,14 +13,22 @@ while ($Arguments.Count -gt 0) {
     } elseif ($Arguments[0] -in @('-Gpu', '--gpu')) {
         $Gpu = $true
         $Arguments.RemoveAt(0)
+    } elseif ($Arguments[0] -in @('-Offline', '--offline')) {
+        $Offline = $true
+        $Arguments.RemoveAt(0)
+    } elseif ($Arguments[0] -in @('-Port', '--port') -and $Arguments.Count -gt 1) {
+        $Port = [int]$Arguments[1]
+        $Arguments.RemoveRange(0, 2)
     } else {
         break
     }
 }
 
 if ($Arguments.Count -lt 1) {
-    throw 'Kullanım: run.ps1 [-Build] [-Gpu] src/phdnet/cli.py <komut> [argümanlar...]'
+    throw 'Kullanım: run.ps1 [-Build] [-Gpu] [-Offline | -Port N] src/phdnet/cli.py <komut> [argümanlar...]'
 }
+
+if ($Offline -and $Port) { throw '-Offline ve -Port birlikte kullanılamaz.' }
 
 $ScriptPath = $Arguments[0]
 $ScriptArgs = @()
@@ -113,6 +123,10 @@ if ($Gpu) {
         '--env', 'LD_LIBRARY_PATH=/usr/lib/wsl/lib:/opt/conda/lib'
     )
 }
+
+# -Offline: no network at all. -Port N: the page of the demo server, reachable only from this computer.
+if ($Offline) { $PodmanArgs += @('--network', 'none', '--env', 'HF_HUB_OFFLINE=1') }
+if ($Port) { $PodmanArgs += @('--init', '--publish', "127.0.0.1:${Port}:${Port}", '--env', 'HF_HUB_OFFLINE=1') }
 
 $ContainerScript = $ScriptPath.Replace('\', '/')
 $PodmanArgs += @($Image, 'python3', $ContainerScript)

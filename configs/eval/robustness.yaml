@@ -1,6 +1,6 @@
 # DeeperForensics-style robustness suite on FF++ c23 test, 2000 evenly spaced frames, levels of
-# src_v3 config_v3.PERTURBATION_PARAMS. Writes <output>/clean and <output>/<kind>_l<level>.
-# seed_tag reproduces the src_v3 noise ("<code><level index>"). Video compression: robustness_crf.yaml.
+# phdnet.training.config.PERTURBATION_PARAMS. Writes <output>/clean and <output>/<kind>_l<level>.
+# seed_tag reproduces the reference noise ("<code><level index>"). Video compression: robustness_crf.yaml.
 extends: base.yaml
 catalog: ffpp_c23
 max_frames: 2000

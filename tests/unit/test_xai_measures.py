@@ -107,7 +107,7 @@ def test_dct_bands_are_disjoint_and_keep_the_dc_term():
 
 
 def test_default_perturbations_are_the_src_levels():
-    config = pytest.importorskip("src_v3.config_v3")
+    config = pytest.importorskip("phdnet.training.config")
     params = config.PERTURBATION_PARAMS
     assert parse_perturbation(DEFAULT_PERTURBATIONS["GNC"]).variance == params["GNC"][3]
     assert parse_perturbation(DEFAULT_PERTURBATIONS["GB"]).kernel == params["GB"][2]

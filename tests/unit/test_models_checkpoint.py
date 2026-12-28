@@ -8,7 +8,7 @@ import torch
 from phdnet.models import ModelConfig, build_model
 from phdnet.models.checkpoint import load_checkpoint, save_checkpoint
 
-LEGACY_ARGS = {"model": "phdnet", "ablation": "full", "freq_drop_prob": 0.2, "disable_her": False,
+TRAINING_ARGS = {"model": "phdnet", "ablation": "full", "freq_drop_prob": 0.2, "disable_her": False,
                "disable_edge_guide": False}
 
 
@@ -18,8 +18,8 @@ def model():
     return build_model(ModelConfig().weights_from_file()).eval()
 
 
-def legacy_payload(state, **changes):
-    return {"model_state_dict": state, "args": LEGACY_ARGS, "ablation_mode": "full", "epoch": 3,
+def training_payload(state, **changes):
+    return {"model_state_dict": state, "args": TRAINING_ARGS, "ablation_mode": "full", "epoch": 3,
             "optimizer_state_dict": {}, "ema_state_dict": None, **changes}
 
 
@@ -39,8 +39,8 @@ def test_round_trip(tmp_path, model):
     assert not list(tmp_path.glob("*.tmp"))
 
 
-def test_legacy_checkpoint(tmp_path, model):
-    torch.save(legacy_payload(model.state_dict()), tmp_path / "old.pt")
+def test_training_checkpoint(tmp_path, model):
+    torch.save(training_payload(model.state_dict()), tmp_path / "old.pt")
     loaded = load_checkpoint(tmp_path / "old.pt")
     assert loaded.meta["epoch"] == 3 and "optimizer_state_dict" not in loaded.meta
     same_state(loaded.model, model)
@@ -53,7 +53,7 @@ def test_state_dict_must_match_exactly(tmp_path, model, damage):
         del state["classifier.1.weight"]
     else:
         state["classifier.9.weight"] = torch.zeros(1)
-    torch.save(legacy_payload(state), tmp_path / "bad.pt")
+    torch.save(training_payload(state), tmp_path / "bad.pt")
     with pytest.raises(RuntimeError, match="Missing key|Unexpected key"):
         load_checkpoint(tmp_path / "bad.pt")
 
@@ -62,7 +62,7 @@ def test_incomplete_or_contradicting_files_are_rejected(tmp_path, model):
     torch.save(model.state_dict(), tmp_path / "bare.pt")
     with pytest.raises(ValueError, match="model_state_dict"):
         load_checkpoint(tmp_path / "bare.pt")
-    torch.save(legacy_payload(model.state_dict(), ablation_mode="no_dfsc"), tmp_path / "conflict.pt")
+    torch.save(training_payload(model.state_dict(), ablation_mode="no_dfsc"), tmp_path / "conflict.pt")
     with pytest.raises(ValueError, match="contradicts"):
         load_checkpoint(tmp_path / "conflict.pt")
 

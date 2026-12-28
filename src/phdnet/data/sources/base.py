@@ -16,7 +16,7 @@ from phdnet.registry import Registry
 from phdnet.utils.hashing import sha256_file
 from phdnet.utils.listing import list_folders
 
-# .gif: 247 of the 882 MidJourney fakes of DF40; src_v3 left them out.
+# .gif: 247 of the 882 MidJourney fakes of DF40; the reference left them out.
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp", ".gif")
 _EXAMPLES = 5
 
@@ -62,7 +62,7 @@ def is_image(name: str) -> bool:
 
 
 def natural_key(value: str) -> tuple[Any, ...]:
-    """Sort key of src_v3 ``_natural_key``: basename, digit runs compared as integers."""
+    """Sort key of the reference ``_natural_key``: basename, digit runs compared as integers."""
     base = os.path.basename(str(value)).lower()
     parts: list[tuple[int, Any]] = []
     digits = ""
@@ -90,7 +90,7 @@ def list_images(directory: str) -> list[str]:
 
 
 def id_variants(value: Any) -> set[str]:
-    """Spellings of a video id/path used to match official lists (src_v3 ``_id_variants``)."""
+    """Spellings of a video id/path used to match official lists (the reference ``_id_variants``)."""
     text = str(value if value is not None else "").replace("\\", "/").strip()
     if not text:
         return set()

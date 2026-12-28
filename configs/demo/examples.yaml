@@ -1,0 +1,31 @@
+# Example videos of the demo page, all from official TEST splits. Only ids are stored here; the videos
+# stay in the dataset folder and a missing one is shown as unavailable.
+#
+# Selection rule (scores: outputs_v3/measurements/test/00_full_seed42, video score = mean of the frame
+# scores, decision threshold 0.5672). "Median" is always that of all test videos of the class.
+#   FF++ c23, per class (youtube, Deepfakes, Face2Face, FaceSwap, NeuralTextures): the CORRECTLY
+#   classified video closest to the median (two for youtube). Typical cases, not the most confident ones.
+#   Hard cases:
+#   * c40: two of the videos above with strong compression, one still detected, one now missed.
+#   * Celeb-DF v2 (never seen in training): the correctly classified real and fake closest to the median,
+#     and the fake closest to the median overall. The last one is MISSED, which is the typical outcome:
+#     at this threshold only 32% of the Celeb-DF fakes are detected.
+#   * failure: NeuralTextures is the FF++ class with the most errors (39 of 140 missed); the missed video
+#     closest to the median of those 39.
+#   Videos with news captions, politics or violence on screen are skipped for the next closest one: not
+#   suitable for a presentation (skipped: Deepfakes 078_955, 135_880, 114_102; youtube 634, 219, 630,
+#   812, 321, 995; missed NeuralTextures 308_388, 358_380).
+# The page does not show the real label before the analysis.
+examples:
+  - {id: ornek1, manipulation: Deepfakes, video_id: "462_467"}
+  - {id: ornek2, manipulation: youtube, video_id: "429"}
+  - {id: ornek3, manipulation: NeuralTextures, video_id: "418_507"}
+  - {id: ornek4, manipulation: FaceSwap, video_id: "683_607"}
+  - {id: ornek5, manipulation: youtube, video_id: "367"}
+  - {id: ornek6, manipulation: Face2Face, video_id: "650_625"}
+  - {id: sikistirma1, manipulation: Deepfakes, video_id: "462_467", compression: c40}
+  - {id: sikistirma2, manipulation: NeuralTextures, video_id: "418_507", compression: c40}
+  - {id: baska1, manipulation: Celeb-real, video_id: "id56_0000"}
+  - {id: baska2, manipulation: Celeb-synthesis, video_id: "id21_id28_0001"}
+  - {id: baska3, manipulation: Celeb-synthesis, video_id: "id16_id28_0005"}
+  - {id: hata1, manipulation: NeuralTextures, video_id: "380_358", failure: true}

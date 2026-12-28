@@ -18,7 +18,7 @@ from phdnet.xai.cam import explain
 from phdnet.xai.context import ANALYSES, SampleAnalysis, SampleContext
 from phdnet.xai.values import Undefined
 
-# Level 3 noise, level 2 blur and level 3 JPEG of src_v3's PERTURBATION_PARAMS (counted from 0).
+# Level 3 noise, level 2 blur and level 3 JPEG of the reference PERTURBATION_PARAMS (counted from 0).
 DEFAULT_PERTURBATIONS = {
     "GNC": {"kind": "gaussian_noise", "variance": 0.01, "seed_tag": "GNC3"},
     "GB": {"kind": "gaussian_blur", "kernel": 13},

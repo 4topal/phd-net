@@ -40,7 +40,7 @@ class Scorer(Protocol):
 
 
 def sigmoid_float32(logits: np.ndarray) -> np.ndarray:
-    """Sigmoid in float32 numpy with the clipping of evaluate_v3, so masks match it bit for bit."""
+    """Sigmoid in float32 numpy with the clipping of the reference evaluation, so masks match it bit for bit."""
     return (1.0 / (1.0 + np.exp(-np.clip(logits, -60.0, 60.0)))).astype(np.float32)
 
 

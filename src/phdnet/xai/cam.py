@@ -39,7 +39,7 @@ def gradcam(act: torch.Tensor, grad: torch.Tensor) -> torch.Tensor:
 
 @CAMS.register("gradcampp")
 def gradcampp(act: torch.Tensor, grad: torch.Tensor) -> torch.Tensor:
-    """Chattopadhay et al. 2018. src_v3 summed ``g**3`` over all positions in the denominator of alpha;
+    """Chattopadhay et al. 2018. The reference summed ``g**3`` over all positions in the denominator of alpha;
     the published formula uses ``g**3`` of the position itself. Intentional difference.
 
     alpha = g^2 / (2 g^2 + g^3 S) is evaluated as 1 / (2 + g S): with g around 1e-4, an epsilon added to the

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from phdnet.data.splits import compute_split_hash
 from phdnet.paths import ProjectPaths
 
 TRAIN_IDS = [f"{i:03d}" for i in range(0, 720)]
@@ -73,3 +74,14 @@ def write_extractor_manifest(paths: ProjectPaths, subdir: str, entries: list[dic
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps({"metadata": {"dataset": subdir}, "entries": entries, **top}), encoding="utf-8")
     return target
+
+
+def write_official_split(paths: ProjectPaths) -> str:
+    """Files as published with FF++ (lists of id pairs) under the FF++ folder; returns the split hash."""
+    folder = paths.ffpp / "splits"
+    folder.mkdir(parents=True, exist_ok=True)
+    ids = {"train": TRAIN_IDS, "val": VAL_IDS, "test": TEST_IDS}
+    for name, values in ids.items():
+        pairs = [list(pair) for pair in zip(values[::2], values[1::2])]
+        (folder / f"{name}.json").write_text(json.dumps(pairs), encoding="utf-8")
+    return compute_split_hash({name: set(values) for name, values in ids.items()})

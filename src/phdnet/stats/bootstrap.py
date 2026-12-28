@@ -3,7 +3,7 @@
 A resample is a vector of integer weights (how often each cluster was drawn), so the AUCs of all
 replicates are computed at once from one sort per model. If every cluster holds one class only
 (videos, or single samples) the draw is stratified by class, which with singleton clusters is the
-scheme of ``src_v3.metrics_v3.paired_bootstrap_ci`` including its random stream. Clusters that mix
+scheme of ``phdnet.training.metrics.paired_bootstrap_ci`` including its random stream. Clusters that mix
 classes (source identities) are drawn from all clusters.
 """
 

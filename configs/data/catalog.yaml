@@ -1,5 +1,5 @@
 # Dataset catalog: name -> ordered parts over manifest v2 files (data/manifests_v2/<manifest>.json).
-# Names match the benchmark names of src_v3/evaluate_v3.py `_load_benchmark_dataset`.
+# Names match the benchmark names of the reference evaluation `_load_benchmark_dataset`.
 # Filters per part: split, compressions, manipulations (restricts FAKES only), exclude_manipulations
 # (all records), labels. CLI/code overrides (`catalog.records(name, exclude_manipulations=[...])`) replace
 # a filter in every part. `dedupe: true` keeps the first (face file, label, manipulation).
@@ -40,7 +40,7 @@ entries:
         compressions: [c40]
         manipulations: [Deepfakes, Face2Face, FaceSwap, NeuralTextures]
   faceshifter_c23:
-    description: FF++ test reals (c23) + FaceShifter fakes, deduplicated (order as src_v3 load_faceshifter_v3_items)
+    description: FF++ test reals (c23) + FaceShifter fakes, deduplicated (order as the reference load_faceshifter_v3_items)
     dedupe: true
     parts:
       - manifest: ffpp
@@ -51,7 +51,7 @@ entries:
         compressions: [c23]
         labels: [1]
   faceshifter_c40:
-    description: FF++ test reals (c40) + FaceShifter fakes, deduplicated (order as src_v3 load_faceshifter_v3_items)
+    description: FF++ test reals (c40) + FaceShifter fakes, deduplicated (order as the reference load_faceshifter_v3_items)
     dedupe: true
     parts:
       - manifest: ffpp

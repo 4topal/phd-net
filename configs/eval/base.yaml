@@ -3,7 +3,7 @@
 #   phdnet predict --config configs/eval/<file>.yaml scorer.checkpoint=<best_staged.pt> output=<folder>
 scorer:
   kind: checkpoint        # or constant_mask with scorer.mask=<blind_mask.npy> (Blind_Center_Mask baseline)
-  precision: fp32         # as evaluate_v3; bf16 is faster and not bit-identical
+  precision: fp32         # as the reference evaluation; bf16 is faster and not bit-identical
 perturbation:
   kind: none
 device: cuda

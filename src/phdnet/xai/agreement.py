@@ -36,7 +36,7 @@ def spearman(a: np.ndarray, b: np.ndarray) -> float | Undefined:
 
 
 def ssim(a: np.ndarray, b: np.ndarray) -> float | Undefined:
-    """Mean SSIM with an 11x11 Gaussian window (sigma 1.5), as ``compute_ssim_2d`` of src_v3."""
+    """Mean SSIM with an 11x11 Gaussian window (sigma 1.5), as ``compute_ssim_2d`` of the reference code."""
     if is_flat(a) and is_flat(b):
         return Undefined("both maps are constant: their similarity says nothing")
     a = np.clip(np.asarray(a, dtype=np.float32), 0.0, 1.0).astype(np.float64)

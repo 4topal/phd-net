@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from phdnet.data.schema import (
-    FrameRecord, ManifestError, read_manifest, record_from_legacy_item, split_root, write_manifest,
+    FrameRecord, ManifestError, read_manifest, record_from_item, split_root, write_manifest,
 )
 from phdnet.paths import ProjectPaths
 
@@ -55,12 +55,12 @@ def test_video_key_and_files(tmp_path):
     assert rec.mask_file(paths) == paths.processed / "ffpp/masks/a.png" and rec.has_mask
 
 
-def test_legacy_item(tmp_path):
+def test_dataset_item(tmp_path):
     paths = _paths(tmp_path)
     item = {"rgb_path": str(paths.processed / "ffpp/faces/a.png"), "mask_path": "", "label": 0,
             "manipulation": "youtube", "compression": "c23", "video_id": "000", "frame_index": 3,
             "face_idx": 0, "dataset": "ffpp", "real_group": "ffpp", "sequence": "s1"}
-    rec = record_from_legacy_item(item, paths, split="test")
+    rec = record_from_item(item, paths, split="test")
     assert rec.mask_path is None and rec.split == "test" and rec.real_group == "ffpp"
     assert rec.extra == {"sequence": "s1"}
 

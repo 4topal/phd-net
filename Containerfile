@@ -1,4 +1,5 @@
-FROM docker.io/pytorch/pytorch:2.7.0-cuda12.8-cudnn9-runtime
+# Tag 2.7.0-cuda12.8-cudnn9-runtime, pinned by digest.
+FROM docker.io/pytorch/pytorch@sha256:7db0e1bf4b1ac274ea09cf6358ab516f8a5c7d3d0e02311bed445f7e236a5d80
 
 ENV PYTHONUNBUFFERED=1 \
     MPLCONFIGDIR=/tmp/matplotlib \
@@ -6,11 +7,11 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /workspace
 
-COPY requirements.txt /tmp/requirements.txt
-RUN python3 -m pip install --no-cache-dir -r /tmp/requirements.txt
+COPY requirements.txt constraints.txt /tmp/
+RUN python3 -m pip install --no-cache-dir -c /tmp/constraints.txt -r /tmp/requirements.txt
 
 RUN python3 -m pip install --no-cache-dir --no-deps retinaface_pytorch==0.0.8 \
- && python3 -m pip install --no-cache-dir "albumentations>=1.3,<2"
+ && python3 -m pip install --no-cache-dir -c /tmp/constraints.txt albumentations==1.4.24
 
 ENV TORCH_HOME=/workspace/models/torch_cache
 
@@ -21,6 +22,6 @@ RUN echo "imageio-ffmpeg==0.6.0 --hash=sha256:c7e46fcec401dd990405049d2e2f475e2b
 
 # Test dependencies last, so rebuilding for them reuses every runtime layer above.
 COPY requirements-dev.txt /tmp/requirements-dev.txt
-RUN python3 -m pip install --no-cache-dir -r /tmp/requirements-dev.txt
+RUN python3 -m pip install --no-cache-dir -c /tmp/constraints.txt -r /tmp/requirements-dev.txt
 
 CMD ["python3", "--version"]
